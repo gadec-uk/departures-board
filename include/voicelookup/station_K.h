@@ -1,0 +1,21 @@
+#ifndef STATION_K_H
+#define STATION_K_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#ifndef STATION_CHUNK_DEFINED
+#define STATION_CHUNK_DEFINED
+typedef struct {
+    uint8_t folder;
+    const char* code;
+} StationChunk;
+#endif
+
+static const StationChunk stationK[] = {
+    { 17, "KBCKBFKBKKBNKBWKBXKCKKDBKDGKDYKEHKEIKELKEMKENKETKEYKGEKGHKGLKGMKGNKGPKGSKGTKGXKIDKIHKILKINKIRKITKIVKKBKKDKKHKKMKKNKKSKLDKLFKLMKLNKLYKMHKMKKMLKMPKMSKNAKNDKNEKNFKNGKNIKNLKNNKNOKNRKNSKNTKNUKNWKPAKPTKRKKSLKSNKSWKTHKTLKTNKTRKTWKVDKVPKWBKWDKWGKWLKWNKYLKYN" }
+};
+
+static const size_t stationK_count = sizeof(stationK) / sizeof(stationK[0]);
+
+#endif // STATION_K_H

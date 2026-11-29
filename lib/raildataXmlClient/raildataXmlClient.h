@@ -1,9 +1,10 @@
 /*
- * Departures Board (c) 2025-2026 Gadec Software
+ * Departures Board / Matrix Departures Board / Departures Board +
+ * (c) 2026 Gadec Software
  *
  * raildataXmlClient Library
  *
- * https://github.com/gadec-uk/departures-board
+ * https://github.com/gadec-uk
  *
  * This work is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
  * To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/4.0/
@@ -18,7 +19,6 @@
 #define MAXHOSTSIZE 48
 #define MAXAPIURLSIZE 48
 #define MAXPLATFORMFILTERSIZE 25
-
 
 class raildataXmlClient: public xmlListener {
 
@@ -55,6 +55,7 @@ class raildataXmlClient: public xmlListener {
         bool addedStopLocation = false;
         int id=0;
         int coaches=0;
+        int coachID=0;
         int numStoppingPoints=0;
         bool serviceArrived = false;
         bool addCallingTimes;
@@ -63,6 +64,8 @@ class raildataXmlClient: public xmlListener {
         bool endXml;
         char stcp[6];
         char *endCAL;
+        char *endCALcrs;
+        char *prevEndCAL;
         int catPos;
 
         char platformFilter[MAXPLATFORMFILTERSIZE];
@@ -71,7 +74,7 @@ class raildataXmlClient: public xmlListener {
 
         static bool compareTimes(const rdiService& a, const rdiService& b);
         void removeHtmlTags(char* input);
-        void replaceWord(char* input, const char* target, const char* replacement);
+        void replaceWord(char* input, size_t inputSize, const char* target, const char* replacement);
         void pruneFromPhrase(char* input, const char* target);
         void fixFullStop(char* input);
         int timeDiff(const char *scheduled, const char *actual);
@@ -79,8 +82,10 @@ class raildataXmlClient: public xmlListener {
         void deleteService(int x);
         void trim(char* &start, char* &end);
         bool equalsIgnoreCase(const char* a, int a_len, const char* b);
+        bool split_location(const char* src, const char* joiner, char* left, char* right);
         void trimSpaces(char *text);
         bool serviceMatchesFilter(const char* filter, const char* serviceId);
+        bool getCrsCode(const char *callingList, const char *crsList, const char *viaSearchLocation, char *crs);
         int getServiceDetails(const char *serviceID, const char *customToken);
 
         virtual void startTag(const char *tagName);

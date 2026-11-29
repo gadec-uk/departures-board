@@ -23,6 +23,15 @@
  * VCC            3.3V
  * I/O            IO34
  *
+ * Optional DFPlayer Mini connection:
+ *
+ * DFPlayer       ESP32 MINI
+ * GND            GND
+ * VCC            VCC (5V)
+ * RX             IO17
+ * TX             IO22
+ * BUSY           IO21
+ *
  */
 
 #include <Arduino.h>
@@ -49,16 +58,24 @@
 #include <githubClient.h>
 #include <rssClient.h>
 #include <touchSensor.h>
+#include <customFonts.h>
 #include <webgui/webgraphics.h>
 #include <webgui/index.h>
 #include <webgui/keys.h>
 #include <webgui/editrss.h>
 #include <webgui/rss.h>
+#include <webgui/upload.h>
+#include <webgui/update.h>
+#include <webgui/success.h>
 #include <gfx/xbmgfx.h>
-#include <time.h>
+#include <cstring>
+#include <cctype>
 
 #include <SPI.h>
 #include <U8g2lib.h>
+
+#include <DFPlayer.h>
+#include <speechpack.h>
 
 #define msDay 86400000 // 86400000 milliseconds in a day
 #define msHour 3600000 // 3600000 milliseconds in an hour
@@ -77,58 +94,6 @@ static const char ukTimezone[] = "GMT0BST,M3.5.0/1,M10.5.0";
 
 // Default hostname
 static const char defaultHostname[] = "DeparturesBoard";
-
-// Local firmware updates via /update Web GUI
-static const char updatePage[] =
-"<script src='https://ajax.googleapis.com/ajax/libs/jquery/3.2.1/jquery.min.js'></script>"
-"<html><body style=\"font-family:Helvetica,Arial,sans-serif\"><h2>Departures Board Manual Update</h2><p>Upload a <b>firmware.bin</b> file.</p>"
-"<form method='POST' action='#' enctype='multipart/form-data' id='upload_form'>"
-   "<input type='file' name='update'>"
-        "<input type='submit' value='Update'>"
-    "</form>"
- "<div id='prg'>progress: 0%</div>"
- "<script>"
-  "$('form').submit(function(e){"
-  "e.preventDefault();"
-  "var form = $('#upload_form')[0];"
-  "var data = new FormData(form);"
-  " $.ajax({"
-  "url: '/update',"
-  "type: 'POST',"
-  "data: data,"
-  "contentType: false,"
-  "processData:false,"
-  "xhr: function() {"
-  "var xhr = new window.XMLHttpRequest();"
-  "xhr.upload.addEventListener('progress', function(evt) {"
-  "if (evt.lengthComputable) {"
-  "var per = evt.loaded / evt.total;"
-  "$('#prg').html('Progress: ' + Math.round(per*100) + '%');"
-  "}"
-  "}, false);"
-  "return xhr;"
-  "},"
-  "success:function(d, s) {"
-  "console.log('success!')"
- "},"
- "error: function (a, b, c) {"
- "}"
- "});"
- "});"
- "</script></body></html>";
-
-// /upload page
-static const char uploadPage[] =
-"<html><body style=\"font-family:Helvetica,Arial,sans-serif\">"
-"<h2>Upload a file to the file system</h2><form method='post' enctype='multipart/form-data'><input type='file' name='name'>"
-"<input class='button' type='submit' value='Upload'></form></body></html>";
-
-// /success page
-static const char successPage[] =
-"<html><body style=\"font-family:Helvetica,Arial,sans-serif\"><h3>Upload completed successfully.</h3>\n"
-"<p><a href=\"/dir\">List file system directory</a></p>\n"
-"<h2>Upload another file</h2><form method=\"post\" action=\"/upload\" enctype=\"multipart/form-data\"><input type=\"file\" name=\"name\"><input class=\"button\" type=\"submit\" value=\"Upload\"></form>\n"
-"</body></html>";
 
 #define SCREEN_WIDTH 256 // OLED display width, in pixels
 #define SCREEN_HEIGHT 64 // OLED display height, in pixels
@@ -154,164 +119,63 @@ U8G2_SSD1322_NHD_256X64_F_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ GPIO_NUM_26, /* dc=*/
 
 static Ticker restartTimer; // used to schedule reboots
 
-//
-// Custom fonts - replicas of those used on the real display boards
-//
-static const uint8_t NatRailSmall9[1329] U8G2_FONT_SECTION("NatRailSmall9") =
-  "\221\0\3\2\4\4\4\5\5\11\11\0\0\11\0\11\2\1E\2\214\5\30 \5\0\230)!\7q("
-  "%\6%\42\10\63h)\22K\0#\17u(mJI\62(\225A)%\11\0$\14u(\255\262"
-  "\245\266%\311\26\1%\14t(+\42E\212\244H\221\2&\16u(m\244\222\224$R\22EJ\0"
-  "'\6\61h%\6(\11s(\251\222R\255\0)\11s()\262R\245\4*\12U\70-\222\312b"
-  "Y\32+\12U\70\255\302h\220\302\10,\7\62\10g\22\5-\6\23X)\6.\6\21(%\2/"
-  "\13t(\353\42)\222\42)\3\60\12u(m\226\314[\262\0\61\11s)m\22\251\313\0\62\13u"
-  "(m\226,\314\332\6\1\63\14u(m\226,\214T-Y\0\64\15u(\355\62))%\203\26&"
-  "\0\65\13u(-\216C\32j\311\2\66\15u(m\226L\34\222LK\26\0\67\12u(-\6\61"
-  "+\66\1\70\15u(m\226LK\226LK\26\0\71\15u(m\226LK\206PK\26\0:\7A"
-  "\70%\242\0;\7R(gR\5<\10t(\353\242\306\6=\10\64H+\206p\10>\11t(+"
-  "\302\246\66\0?\14u(m\226,\214\264\34\212\0@\14u(m\226\314\222(C\272\0A\13u("
-  "m\226L\33\206\314\26B\15u(-\206$\323\6%\323\6\5C\13u(m\226LlK\26\0D"
-  "\13u(-\206$\363\66(\0E\13u(-\216\341\220\204\341 F\13u(-\216\341\220\204E\0"
-  "G\15u(m\226LL\206LK\26\0H\13u(-\62\333\60d\266\0I\7q(%\16\1J"
-  "\11u(-;j\311\2K\15u(-\62))iIT\311\2L\11u(-\302\36\7\1M\13"
-  "u(-\262eI\64\267\0N\13u(-\262II\244\315\26O\12u(m\226\314[\262\0P\14"
-  "u(-\206$\323\6%,\2Q\13\225\10m\226\314[\62\246\1R\15u(-\206$\323\6\245T"
-  "\311\2S\13u(m\226L]\265d\1T\11u(-\6)\354\11U\11u(-\62\337\222\5V"
-  "\12u(-\62oI-\2W\13u(-\62\227DIn\1X\14u(-\62-\251UjZ\0"
-  "Y\13u(-\62-\251\205M\0Z\12u(-\6\61\353\70\10[\10r('\226.\2\134\12t"
-  "(+\62-\323\62-]\10r('\224.\3^\6#xi\32_\7\24\30+\206\0`\7\42x"
-  "'\242\0a\12U(m\326d\320\222!b\13u(-\302\212I\323\6\5c\11U(m\6\261:"
-  "\4d\13u(-+\246MK\206\0e\12U(m\226l\30\322!f\12t(\253*\245)+\1"
-  "g\14u\10m\6\315\226\14\341\240\0h\12u(-\302\212I\263\5i\7q(%\222Aj\13\224"
-  "\10\353r k\223\22\5k\13t(+\262\222\222HI)l\7q(%\16\1m\12U(m\272"
-  "(\211\246\5n\11U(-\22\223f\13o\12U(m\226\314\226,\0p\14u\10-\206$\263\15"
-  "J\30\2q\13u\10m\6\315\226\14a\1r\11U(-\22\223X\4s\11U(m\6\365\240\0"
-  "t\13t(k\262hH\262\242\0u\11U(-\62'E\11v\12U(-\62[R\213\0w\14"
-  "U(-\62%Q\22\245\13\0x\12U(-\262\244V\251\5y\13u\10-\62\267d\10\7\5z"
-  "\11U(-\6\255m\20{\12s(\251\222(\311\242,|\7q(%\16\1}\13s()\262("
-  "K\242$\2~\10%XmL\11\0\15u(-\222\254R\214\222(Q\12\200\5\0\10!\201\14"
-  "e)\361\222A\213\262A\311\0\202\10B\10g*\12\0\203\5\0\10!\204\11D\10kzQ\22\0"
-  "\205\7\25(-\222\2\206\15v(o\206$\64\16\17I\224\0\207\16w(\261\266\244)\262\250I\226"
-  "M\0\210\21\210\30\63\323!\213\222d\213\262\245\224\15i\10\211\5\0\10!\212\5\0\10!\213\5\0"
-  "\10!\214\5\0\10!\215\15u(/NK\242)C\62\14\2\216\16u(/\16\221\62(\203\42\15"
-  "C\0\217\14w(\61\336\246\310\242n\303\1\220\6\63N?\36\221\7\62h'\222(\222\7\62hg"
-  "\22\5\223\10\64h+\222\246$\224\10\64hkZ\224\4\225\6\63H)\36\226\7\25X-\6\1\227"
-  "\5\0\10!\230\5\0\10!\231\5\0\10!\232\5\0\10!\233\5\0\10!\234\5\0\10!\235\5\0"
-  "\10!\236\5\0\10!\237\5\0\10!\240\5\0\10!\241\5\0\10!\242\5\0\10!\243\14u(\255"
-  "\244J\66Da\66\10\244\5\0\10!\245\5\0\10!\246\5\0\10!\247\5\0\10!\250\5\0\10!"
-  "\251\5\0\10!\252\5\0\10!\253\5\0\10!\254\5\0\10!\255\5\0\10!\256\5\0\10!\257\5"
-  "\0\10!\260\12DXk\224HJ\24\0\0\0\0";
-
-static uint8_t NatRailTall12[1102] U8G2_FONT_SECTION("NatRailTall12") =
-  "c\0\3\2\4\4\2\5\5\11\14\0\375\11\375\11\0\1Q\2\235\4\65 \5\0f\12!\7\221B"
-  "\211C\22\42\7#^\212D\11#\21\225B\233R\222\14J)\211\222dPJI\2$\17\225B\253"
-  "l)%\331\226DI\262E\0%\12\225B\313i\312:\35\1&\20\225B\33\251\22%Q$%\211"
-  "\224D\221\22'\6!^\11\1(\11\223B\252\244\324\255\0)\11\223B\212\254\324\245\4*\14uF"
-  "\253Je\261,M\21\0+\12UJ\253\60\32\244\60\2,\7\62\272\231D\1-\6\23R\212\1."
-  "\6!B\11\1/\11\225B\313\266\216E\0\60\12\225B\233%\363[\262\0\61\11\223C\233D\352\313"
-  "\0\62\13\225B\233%\13k\35\7\1\63\15\225B\233%\13Kj\250%\13\0\64\16\225B\273LJ"
-  "JI\224\14ZX\1\65\15\225B\213c\70\244a\250%\13\0\66\15\225B\233%\23\303!\311l\311"
-  "\2\67\15\225B\213A\254\205Y\230\205\31\0\70\15\225B\233%\263%KfK\26\0\71\15\225B\233"
-  "%\263%C\30j\311\2:\6QJ\11E;\10b\306\231Z\242\0<\10t\306\272\250\261\1=\10"
-  "\64\316\212!\34\2>\10t\306\212\260\251\15?\14\225B\233%\13k\305\34\212\0@\16\225B\233%"
-  "\263$J\242\14a\272\0A\13\225B\233%\263\15C\346\26B\15\225B\213!\311l\203\222\331\6\5"
-  "C\13\225B\233%\23{K\26\0D\13\225B\213!\311\374\66(\0E\13\225B\213cqH\302\342"
-  " F\13\225B\213cqH\302F\0G\14\225B\233%\23K\233-Y\0H\13\225B\213\314m\30"
-  "\62\267\0I\6\221B\211\7J\11\225B\313>j\311\2K\16\225B\213\60\223\222\222\246%Q%\13"
-  "L\11\225B\213\260\37\7\1M\14\225B\213lY\22%\321\274\5N\15\225B\213l\232\224DI\244"
-  "\233\26O\12\225B\233%\363[\262\0P\14\225B\213!\311l\203\22\66\2Q\13\265:\233%\363["
-  "\62\246\1R\16\225B\213!\311l\203R\252dZ\0S\14\225B\233%S\325\242\226,\0T\11\225"
-  "B\213A\12\373\11U\11\225B\213\314\337\222\5V\12\225B\213\314oI-\2W\13\225B\213\314\227"
-  "DIn\1X\16\225B\213LKJIV\211\222\232\26Y\14\225B\213LKJI\26v\2Z\13"
-  "\225B\213A\254u\14\7\1[\10\222\302\211\245/\2\134\11\225B\213\260\332\261\0]\10\222\302\11\245"
-  "/\3^\6#^\232\6_\6\25>\213A`\6\42\336\211(a\13eB\233\65\31\64-\31\2b"
-  "\14\225B\213\260\305\244i\223\242\0c\11eB\233Al\35\2d\13\225B\313\26\323fR\224\0e"
-  "\14eB\233%\33\206\60K\26\0f\13\224\302*%\213\206$\353\4g\15\225\66\33\323fR\224P"
-  "K\26\0h\12\225B\213\260\305\244\271\5i\7\201B\211d\30j\13\264\266\272\34\310z\223\22\5k"
-  "\15\225B\213\260))iIT\311\2l\6\221B\211\7m\15eB\13\245EI\224DI\224\2n"
-  "\11eB\213\304\244\271\5o\12eB\233%sK\26\0p\15\225\66\213\304\244i\223\242\204E\0q"
-  "\13\225\66\33\323fR\224\260\1r\11eB\213\304$\66\2s\12eB\233%]\265d\1t\12\204"
-  "\302\232,\32\222\254Qu\11eB\213\314\223\242\4v\14eB\213LKJI\26F\0w\16eB"
-  "\213$Q\22%Q\22\245\13\0x\13eB\213,\251\205YR\13y\14\225\66\213\314\223\242\204Z\262"
-  "\0z\12eB\213A\314\332\6\1{\21\227B\234,\321\226\245\247\310\242&Y\222,\1|\6\221B"
-  "\213\7}\17\266\66\273\70\31\306:\26\206\303\22g\0~\21\226\302\233!\31\206P\34\36\24e\30\222"
-  "(\1\16\226\302\213$\314\224(\315\222,\351?\200\24\231B\255AK\223L\222B)\224BMJ"
-  "\322l\220\0\201\24\231>\255AK\223,\323\62-\323\26\35H\322l\220\0\202\22\231>\335t\320*"
-  "\311\30\245Q\270\324\262AM\1\0\0\0";
-
-static const uint8_t NatRailClockSmall7[137] U8G2_FONT_SECTION("NatRailClockSmall7") =
-  "\12\0\3\3\3\3\3\1\5\7\7\0\0\7\0\7\0\0\0\0\0\0p\60\12?\343Td\274I*"
-  "\0\61\10\274\343HF\272\20\62\13?\343TdRIE*=\63\14?\343TdR\331\230&\251\0"
-  "\64\14?\343\315H\22%\311Q*\1\65\13?c\34\244f)MR\1\66\14?\343TdT\213\214"
-  "&\251\0\67\11?c\134\205Z\325\0\70\15?\343Td\64IEF\223T\0\71\14?\343Td\64"
-  "\211\225&\251\0\0\0\0";
-
-static const uint8_t NatRailClockLarge9[177] U8G2_FONT_SECTION("NatRailClockLarge9") =
-  "\13\0\4\3\4\4\3\2\5\11\11\0\0\11\0\11\0\0\0\0\0\0\230\60\13\231T\307\205\24\277\222"
-  "\270\0\61\11\224W\207\304\210\276 \62\16\231T\307\205\224\234\212\13\71u\7\2\63\17\231T\307\205\224"
-  "\234\232B\71*\211\13\0\64\23\231T\327\24\221\204\214\210\32\11!\211\3\61\71\11\0\65\20\231T\307"
-  "\301\234\334A\240\34\25\225\304\5\0\66\20\231T\307\205\24\235\334A\204\24+\211\13\0\67\14\231T\303"
-  "\201\234\252Ur\32\1\70\17\231T\307\205\24+\211\13)V\22\27\0\71\20\231T\307\205\24+\211\203"
-  "\70\71*\211\13\0:\7r\235\2\31\1\0\0\0";
-
-static const uint8_t Underground10[1335] U8G2_FONT_SECTION("Underground10") =
-  "\221\0\3\2\3\4\4\5\5\11\12\0\377\11\377\11\0\1^\2\310\5\36 \5\0\314\25!\7I\204"
-  "\22\207$\42\7\23\274\24\211\22#\21M\204\66\245$\31\224R\22%\311\240\224\222\4$\17M\204V"
-  "\331RJ\262-\211\222d\213\0%\12M\204\226\323\224u:\2&\17F\204\67Z\324\246E\211\226D"
-  "I\42\5'\10\42\254\23C\242\0(\10J\204\63J\237\2)\11J\204\23Q\322\213\2*\14=\214"
-  "V\225\312AY\232\42\0+\12-\224Va\64Ha\4,\10\42|\23C\242\0-\7\15\244\26\203"
-  "\0.\7\22\204\23C\0/\10?\214\327i\237\1\60\14N\204\67C\22\372\61\31\22\0\61\7J\205"
-  "\67K?\62\14N\204\67C\22\246\305\216\303\0\63\16N\204\67C\22\246\245\71\25\223!\1\64\16N"
-  "\204\227\241\226D\225,\31\306\264\2\65\16N\204\27\207\64\35\344\64\25\223!\1\66\17N\204\67C\22"
-  "\252\351\240\204\306dH\0\67\12N\204\27\327b\257)\0\70\17N\204\67C\22\32\223!\11\215\311\220"
-  "\0\71\17N\204\67C\22\32\223AM\305dH\0:\10\62\214\23C\70\4;\11:\204\23C\250("
-  "\0<\10<\214uQc\3=\10\34\234\25C\70\4>\11<\214\25aS\33\0?\15M\204\66K"
-  "\246\205Y\61\207\42\0@\16M\204\66KfI\224D\31\302t\1A\14N\204\67C\22\32\207At"
-  "\14B\16N\204\27\203\22\32\207%\64\16\13\0C\14N\204\67C\22\252=&C\2D\13N\204\27"
-  "\203\22\372qX\0E\14N\204\27\207\264:\14iu\30F\14N\204\27\207\264:\14i+\0G\16"
-  "N\204\67C\22\252\225A\64&C\2H\13N\204\27\241\343\60\210\216\1I\11K\204\24K\324\227\1"
-  "J\12M\204\226=jZ\262\0K\20N\204\27\241\226D\225LL\262\250\226\204\1L\11N\204\27i"
-  "\277\16\3M\16O\204\30\351\266T\244H\212T\327\0N\15N\204\27\241\270)\221\224h\243\61O\14"
-  "N\204\67C\22\372\61\31\22\0P\14N\204\27\203\22\32\207%m\5Q\14V|\67C\22\372)I"
-  "\206\70R\16N\204\27\203\22\32\207\245\26\325\222\60S\17N\204\67C\22\252\361\20\247b\62$\0T"
-  "\12O\204\30\207,\356\67\0U\12N\204\27\241?&C\2V\14O\204\30\251\257IVI\63\0W"
-  "\16O\204\30\251\247H\212\244H\351\226\0X\16O\204\30\251\232d\225\264\222UR\65Y\14O\204\30"
-  "i\222U\322\270\67\0Z\13O\204\30\207\70\355\363\60\4[\10J\204\23K_\4\134\11M\204\26a"
-  "\265c\1]\10J\204\23J_\6^\6\23\274\64\15_\7\15|\26\203\0`\7\42\254\23\203\24a"
-  "\13\65\214\66k\62hZ\62\4b\14E\214\26a\70$\231\333\240\0c\12\65\214\66K&\326\222\5"
-  "d\13E\214\226\225AsK\206\0e\14\65\214\66K\66\14a\226,\0f\13L\204UJ\26MY"
-  "'\0g\14E|\66K\346\226\14a\262\0h\13M\204\26a\70$\231o\1i\7A\214\22\311\60"
-  "j\11S|Ti\324\323\2k\15E\214\26a))iIT\311\2l\10C\214\24Q\337\4m\16"
-  "\67\214\30\213\22ER$ER$\25n\11\65\214\26C\222y\13o\12\65\214\66K\346\226,\0p"
-  "\14E|\26C\222\271\15J\30\2q\13E|\66K\346\226\14a\1r\12\64\214\25\311\20em\0"
-  "s\12\65\214\66K\272j\311\2t\13D\214\65Y\64$Y\243\0u\11\65\214\26\231\267d\10v\12"
-  "\65\214\26\231[R\213\0w\13\67\214\30\251S\244tK\0x\13\65\214\26YR\13\263\244\26y\13"
-  "E|\26\231\267d\10\7\5z\12\65\214\26\203V\314\262A{\13K\204TIT\311\242Z\0|\6"
-  "I\204\26\17}\13K\204\24YTK\242J\4~\21N\204\67C\62\14\241\70<(\312\60$Q\2"
-  "\16N\204\27I\230)Q\232%Y\322\200\5\0\204\20\201\10\25\204\26I\242\24\202\5\0\204\20"
-  "\203\5\0\204\20\204\5\0\204\20\205\5\0\204\20\206\5\0\204\20\207\5\0\204\20\210\5\0\204\20\211\5"
-  "\0\204\20\212\5\0\204\20\213\5\0\204\20\214\5\0\204\20\215\5\0\204\20\216\5\0\204\20\217\5\0\204"
-  "\20\220\6\33\237\37\17\221\5\0\204\20\222\5\0\204\20\223\5\0\204\20\224\5\0\204\20\225\5\0\204\20"
-  "\226\5\0\204\20\227\5\0\204\20\230\5\0\204\20\231\5\0\204\20\232\5\0\204\20\233\5\0\204\20\234\5"
-  "\0\204\20\235\5\0\204\20\236\5\0\204\20\237\5\0\204\20\240\5\0\204\20\241\5\0\204\20\242\5\0\204"
-  "\20\243\14=\214VR%\33\242\60\33\4\244\5\0\204\20\245\5\0\204\20\246\5\0\204\20\247\5\0\204"
-  "\20\250\5\0\204\20\251\5\0\204\20\252\5\0\204\20\253\5\0\204\20\254\5\0\204\20\255\5\0\204\20\256"
-  "\5\0\204\20\257\5\0\204\20\260\12-\244\66KfK\26\0\0\0\0";
-
-static const uint8_t UndergroundClock8[150] U8G2_FONT_SECTION("UndergroundClock8") =
-  "\13\0\3\3\3\4\2\2\5\7\10\0\0\10\0\10\0\0\0\0\0\0}\60\12G\305\251\310\370&\251"
-  "\0\61\10\304\305\222\234\364\0\62\15G\305\251\310\244B\331L(;\10\63\15G\305\251\310\244\42\62\215"
-  "&\251\0\64\15G\305\24\316H\22%\311Q*\1\65\14G\305\70\310\250f\32MR\1\66\14G\305"
-  "\251\310\250\26\31\233\244\2\67\12G\305\70\310\204z\225\2\70\15G\305\251\310h\222\212\214MR\1\71"
-  "\15G\305\251\310h\22+\215&\251\0:\6\262\257 \22\0\0\0";
-
 // Service attribution texts
 static const char nrAttributionn[] = "Powered by National Rail Enquiries";
 static const char rdgAttribution[] = "Powered by Rail Delivery Group";
 static const char btAttribution[] = "Powered by bustimes.org";
 
+// National Rail problem reason hints. The order must not be changed.
+static const char* problemReasons[] = {
+  "operational incident",
+  "obstruction on the",
+  "shortage of train drivers",
+  "shortage of train crew",
+  "fault on the train",
+  "signalling",
+  "fire next to",
+  "hitting an obstruction",
+  "trespassers",
+  "late running train",
+  "train crew being delayed",
+  "engineering works",
+  "fault on this train",
+  "tree blocking",
+  "fault with barriers",
+  "overcrowding",
+  "congestion",
+  "police",
+  "speed restriction",
+  "train crew being unavailable",
+  "urgent repairs",
+  "safety inspection",
+  "shortage of train managers",
+  "severe weather",
+  "broken down train",
+  "passenger being taken ill",
+  "train driver being taken ill",
+  "fault on a train",
+  "animals on the railway",
+  "problem currently under",
+  "points failure",
+  "damage to the overhead",
+  "communication alarm",
+  "emergency services",
+  "change to the timetable",
+  "more trains than usual needing",
+  "colliding with a bridge",
+  "fire at a station",
+  "electricity supply",
+  "late from the depot",
+  "shortage of train conductors",
+  "fire on property",
+  "broken rail"
+};
+
+static const size_t NUM_REASONS = sizeof(problemReasons) / sizeof(problemReasons[0]);
+
 #define SCREENSAVERINTERVAL 8000      // How often the screen is changed in sleep mode (ms - 8 seconds)
-#define DATAUPDATEINTERVAL 90000      // How often we fetch data from National Rail (ms - 1.5 mins) - "default" option
-#define FASTDATAUPDATEINTERVAL 40000  // How often we fetch data from National Rail (ms - 45 secs) - "fast" option
+#define DATAUPDATEINTERVAL 60000      // How often we fetch data from National Rail (ms - 1 min) - "default" option
+#define FASTDATAUPDATEINTERVAL 35000  // How often we fetch data from National Rail (ms - 35 secs) - "fast" option
 #define UGDATAUPDATEINTERVAL 30000    // How often we fetch data from TfL (ms - 30 secs)
 #define BUSDATAUPDATEINTERVAL 45000   // How often we fetch data from bustimes.org (ms - 45 secs)
 #define RSSUPDATEINTERVAL 600000      // How often to refresh the RSS feed (ms - 10 mins)
@@ -339,6 +203,23 @@ github ghUpdate(&jsonKeyBuffer);
 
 static char weatherMsg[MAXWEATHERSIZE];
 
+// Audio
+DFPlayer mp3Player(Serial2,21);
+
+#define MAX_QUEUE_SIZE 60
+QueueHandle_t audioQueue;
+struct AudioCommand {
+    uint8_t folderNumber;
+    uint8_t fileNumber;
+    uint16_t delay;
+};
+
+typedef struct {
+    uint8_t folder;
+    uint8_t file;
+} SearchResult;
+
+
 // Bit and bobs
 static unsigned long timer = 0;
 static bool isSleeping = false;            // Is the screen sleeping (showing the "screensaver")
@@ -349,7 +230,8 @@ static unsigned long screensaverTimer = 0; // Changing the screensaver display
 static int stayAwakeSeconds = 300;         // How long to force stay awake since last tap
 static bool sleepClock = true;             // Showing the clock in sleep mode?
 static bool useNSEclockForSleep = false;   // Use the large NSE clock in "sleep" mode?
-static bool longPressClock = false;        // Long press switches to NSE clock mode
+static byte longPressAction = 0;           // Long press setting
+static byte doublePressAction = 0;         // Double press setting
 static bool showClockNoServices = false;   // Show the NSE clock when no train services at location
 static bool noServiceClockIsActive = false;// NSE clock is active due to no services at location
 static bool NSEclockIsActive = false;      // Is the large NSE clock active
@@ -394,6 +276,7 @@ static bool showCallingTimes = true;       // Add scheduled/expected times to ca
 static bool showFullCalling = true;        // Wait for the "Calling at" list to finish scrolling before changing the primary service
 static bool showFullMsgs = true;           // Wait for the current service message or RSS feed to finish scrolling before changing primary service
 static bool showServiceMsgs = true;        // Show station and service messages (rail/tube)
+static bool showFormation = true;          // Show formation diagrams when available
 static bool showTubeCurrentLocation=false; // Show the current location of the primary tube service
 static int nrTimeOffset = 0;               // Offset minutes for Rail departures display
 static int prevUpdateCheckDay;             // Day of the month the last daily firmware update check was made
@@ -402,6 +285,22 @@ static bool apiKeys = false;               // Does apikeys.json exist?
 static bool touchEnabled = false;          // TTP223 Touch Sensor installed?
 static bool useRDMclient = false;          // Use the new Rail Data Marketplace API instead of Darwin Lite
 static int maxRailServices = MAXBOARDSERVICES; // Allows user override of number of service to show
+static bool audioInitialised = false;      // Was the audio system setup OK?
+static bool enableAudioAnnouncements = false;  // Audio announcements are active
+static bool enableAudioCallingList = true; // Announce the "calling at" stations list
+static bool enableSecAnnouncments = false; // Include safety & security announcements
+static uint8_t lastSecMessage = 0;         // Previous security announcement
+static uint8_t audioVolume = 22;           // Day time Audio volume (0 to 30)
+static uint8_t audioVolumeNight = 15;      // Night time Audio volume (0 to 30)
+static bool audioMuted = false;            // Has the user muted the audio
+static unsigned long lastAnnouncement = 0; // Time of last audio announcement
+static unsigned long lastSecAnnouncement = 0; // Time of last security announcement
+static unsigned long limitTalk = 0;        // Minimum time (ms) between audio announcements
+static byte voice = 1;                     // Which speechpack to use (1 or 2)
+static int DFStatus = -2;                  // How the DFPlayer responded to a reset
+static uint16_t DFError = 0;               // DFPlayer error code (if any)
+static bool testingDF = false;             // DFPlayer test is running
+static int DfTestResults[10];
 static bool enableScheduler = false;
 static bool enableCarousel = false;
 static int numCarouselSlots = 0;
@@ -411,6 +310,7 @@ static int currentScheduleSlot = 0;
 static unsigned long nextSchedulerCheck = 0;
 static char hostname[33];                  // Network hostname (mDNS)
 static char myUrl[24];                     // Stores the board's own url
+static char currentServiceId[MAXSERVICEIDSIZE] = ""; // Stores the service ID of the currently announced service
 
 // WiFi Manager status
 static bool wifiConfigured = false;        // Has WiFi Manager used the captive portal
@@ -512,7 +412,6 @@ static String rssURL;                                  // RSS URL to use
 static String rssName;                                 // Name of feed for atrribution
 static char rssMessage[MAXMESSAGESIZE] = "";           // Holds the current, formatted, RSS message
 
-
 // Optional TTP223 touch sensor / push button
 touchSensor button(GPIO_NUM_34);
 
@@ -525,6 +424,8 @@ volatile bool weatherFetchComplete = false;
 volatile int lastUpdateResult = UPD_SUCCESS;
 volatile int lastWeatherUpdateResult = UPD_SUCCESS;
 volatile int lastRssUpdateResult = UPD_SUCCESS;
+volatile bool isBusy = false;
+volatile unsigned long playDelay = 0;
 
 enum fetchModes {
   FETCH_BOARD = 0,
@@ -532,6 +433,148 @@ enum fetchModes {
   FETCH_RSS = 2
 };
 fetchModes fetchMode = FETCH_BOARD;
+
+/*
+ * Audio Helpers
+*/
+bool find_station_by_crs(const char *crs_code, SearchResult *result) {
+
+  if (!crs_code || strlen(crs_code) < 3 || !result) return false;
+
+  // Determine 0-based letter index ('A' -> 0, 'B' -> 1, ..., 'Z' -> 25)
+  char first_char = toupper((unsigned char)crs_code[0]);
+  if (first_char < 'A' || first_char > 'Z') return false;
+  int letter_idx = first_char - 'A';
+
+  const LetterIndex *letter_entry = &master_station_index[letter_idx];
+  if (!letter_entry->chunks || letter_entry->count == 0) return false; // No stations exist for this letter
+
+  // Ensure CRS code is all uppercase for standard string comparison
+  char target[4] = {
+    (char)toupper((unsigned char)crs_code[0]),
+    (char)toupper((unsigned char)crs_code[1]),
+    (char)toupper((unsigned char)crs_code[2]),
+    '\0'
+  };
+
+  // Iterate through chunks for this letter
+  for (size_t c = 0; c < letter_entry->count; c++) {
+    const char *lookup_str = letter_entry->chunks[c].code;
+    int total_len = strlen(lookup_str);
+
+    for (int i = 0; i < total_len; i += 3) {
+      if (strncmp(&lookup_str[i], target, 3) == 0) {
+          result->folder = letter_entry->chunks[c].folder;
+          result->file = (i / 3) + 1; // 1-based index (001.mp3, 002.mp3...)
+          return true;
+      }
+    }
+  }
+  return false; // CRS code not found
+}
+
+bool find_opco_code(const char *code, SearchResult *result) {
+  if (!code || !result || strlen(code) != 2) return false;
+
+  // Search through all chunks in short_codes
+  for (size_t c = 0; c < opcos_codes_count; c++) {
+    const char *lookup_str = opcos_codes[c].code;
+    int total_len = strlen(lookup_str);
+
+    // Advance in 2-character increments
+    for (int i = 0; i < total_len; i += 2) {
+      if (strncmp(&lookup_str[i], code, 2) == 0) {
+        result->folder = opcos_codes[c].folder;
+        result->file = (i / 2) + 1;
+        return true;
+      }
+    }
+  }
+  return false; // OPCO code not found
+}
+
+bool find_short_code(const char *code, SearchResult *result) {
+  if (!code || !result) return false;
+
+  size_t len = strlen(code);
+  if (len == 0 || len > 3) return false;
+
+  // Build a 3-character target string padded with trailing spaces
+  char target[4] = {' ', ' ', ' ', '\0'};
+  for (size_t i = 0; i < len; i++) {
+    target[i] = (char)toupper((unsigned char)code[i]);
+  }
+
+  // Search through all chunks in short_codes
+  for (size_t c = 0; c < short_codes_count; c++) {
+    const char *lookup_str = short_codes[c].code;
+    int total_len = strlen(lookup_str);
+
+    // Advance in 3-character increments
+    for (int i = 0; i < total_len; i += 3) {
+      if (strncmp(&lookup_str[i], target, 3) == 0) {
+        result->folder = short_codes[c].folder;
+        result->file = (i / 3) + 1; // 1-based file index (001.mp3, 002.mp3)
+        return true;
+      }
+    }
+  }
+  return false; // Code not found
+}
+
+bool addAudioToQueue(uint8_t folderNumber, uint8_t fileNumber, uint16_t delay = 0) {
+
+  if (!audioInitialised || !enableAudioAnnouncements) {
+    isBusy = false;
+    return false;
+  }
+
+  AudioCommand cmd;
+  cmd.delay = delay;
+  cmd.folderNumber = folderNumber + ((voice-1) * 40);
+  cmd.fileNumber = fileNumber;
+
+  if (xQueueSend(audioQueue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
+    log_e("Warning: Audio queue is full! Could not send '%d/%d'",folderNumber,fileNumber);
+    return false;
+  } else {
+    // Audio queued OK
+    return true;
+  }
+}
+
+bool addNumberToAudioQueue(int num, uint16_t delay = 0) {
+  char speechFile[4];
+  char digits[3];
+  bool result = false;
+  SearchResult res;
+
+  if (!audioInitialised || !enableAudioAnnouncements) return false;
+
+  if (num<0 || num>100) return false;
+
+  if (num<60) {
+    // number
+    if (num==0) strcpy(speechFile,"ZO"); // "zero"
+    else sprintf(speechFile,"%d",num);
+
+    if (find_short_code(speechFile, &res)) result = addAudioToQueue(res.folder,res.file,delay);
+  } else if (num==100) {
+    if (find_short_code("1", &res)) result = addAudioToQueue(res.folder,res.file,delay);
+    if (find_short_code("00", &res)) result = result && addAudioToQueue(res.folder,res.file,delay);
+  } else {
+    // "70,80,90"
+    sprintf(digits,"%02d",num);
+    sprintf(speechFile,"%c0",digits[0]);
+    if (find_short_code(speechFile, &res)) result = addAudioToQueue(res.folder,res.file,delay);
+    if (digits[1] != '0') {
+      sprintf(speechFile,"%c",digits[1]);
+      if (find_short_code(speechFile, &res)) result = result && addAudioToQueue(res.folder,res.file,delay);
+    }
+  }
+
+  return result;
+}
 
 /*
  * Graphics helper functions for OLED panel
@@ -607,6 +650,26 @@ void drawStartupHeading() {
   drawFirmware();
 }
 
+void updateSystemIcons() {
+  if (noServiceClockIsActive || firstLoad || isSleeping) return;
+  char icons[4];
+  icons[0] = '\0';
+  blankArea(0,51,27,13);
+  if (audioMuted) strcpy(icons,"\x83");
+  if (fetchInProgress && showDataIcon) {
+    strcat(icons,"}");
+    updateIconVisible = true;
+  } else updateIconVisible = false;
+  if (!wifiConnected) strcat(icons,"\x7F");
+  if (icons[0]) {
+    u8g2.setFont(NatRailTall12);
+    u8g2.drawStr(0,51,icons);
+    if (boardMode == MODE_TUBE) u8g2.setFont(Underground10);
+    else u8g2.setFont(NatRailSmall9);
+  }
+  u8g2.updateDisplayArea(0,6,4,2);
+}
+
 void drawStationHeader(const char *stopName, const char *callingStopName, const char *platFilter, const int timeOffset) {
 
   // Clear the top line
@@ -668,73 +731,74 @@ void drawStationHeader(const char *stopName, const char *callingStopName, const 
   }
 
   if (titleOffset) u8g2.drawStr(0,LINE0-1,schedulerActive?"\x87":"\x88");
+  updateSystemIcons();
 }
 
 // Draw a 7-segment digit at x,y with height h
 void draw7Segment8(int x, int y, int h, char digit) {
-    int w = (h * 7) / 10;    // Width is 70% of height
-    int t = (h * 15) / 100;  // Thickness of the segments
+  int w = (h * 7) / 10;    // Width is 70% of height
+  int t = (h * 15) / 100;  // Thickness of the segments
 
-    // Calculate uniform gap sizing between segments
-    int g = (h >= 40) ? (h / 40) : 1;
-    int half_h = h / 2;
-    int gh1 = g / 2;
-    int gh2 = g - gh1;
+  // Calculate uniform gap sizing between segments
+  int g = (h >= 40) ? (h / 40) : 1;
+  int half_h = h / 2;
+  int gh1 = g / 2;
+  int gh2 = g - gh1;
 
-    // Helper lambda to draw a filled quadrilateral using two triangles.
-    auto drawQuad = [&](int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3) {
-        u8g2.drawTriangle(x0, y0, x1, y1, x2, y2);
-        u8g2.drawTriangle(x0, y0, x2, y2, x3, y3);
-    };
+  // Helper lambda to draw a filled quadrilateral using two triangles.
+  auto drawQuad = [&](int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3) {
+    u8g2.drawTriangle(x0, y0, x1, y1, x2, y2);
+    u8g2.drawTriangle(x0, y0, x2, y2, x3, y3);
+  };
 
-    // Top Segment
-    if (strchr("02356789",digit) != nullptr)
-        drawQuad(x + g, y,
-             x + w - g, y,
-             x + w - t - g, y + t,
-             x + t + g, y + t);
+  // Top Segment
+  if (strchr("02356789",digit) != nullptr)
+    drawQuad(x + g, y,
+            x + w - g, y,
+            x + w - t - g, y + t,
+            x + t + g, y + t);
 
-    // Top-Right Segment
-    if (strchr("01234789",digit) != nullptr)
-      drawQuad(x + w, y + g,
-             x + w, y + half_h - gh1,
-             x + w - t, y + half_h - gh1,
-             x + w - t, y + t + g);
+  // Top-Right Segment
+  if (strchr("01234789",digit) != nullptr)
+    drawQuad(x + w, y + g,
+            x + w, y + half_h - gh1,
+            x + w - t, y + half_h - gh1,
+            x + w - t, y + t + g);
 
-    // Bottom-Right Segment
-    if (strchr("013456789",digit) != nullptr)
-      drawQuad(x + w, y + half_h + gh2,
-             x + w, y + h - g,
-             x + w - t, y + h - t - g,
-             x + w - t, y + half_h + gh2);
+  // Bottom-Right Segment
+  if (strchr("013456789",digit) != nullptr)
+    drawQuad(x + w, y + half_h + gh2,
+            x + w, y + h - g,
+            x + w - t, y + h - t - g,
+            x + w - t, y + half_h + gh2);
 
-    // Bottom Segment
-    if (strchr("0235689",digit) != nullptr)
-      drawQuad(x + g, y + h,
-             x + w - g, y + h,
-             x + w - t - g, y + h - t,
-             x + t + g, y + h - t);
+  // Bottom Segment
+  if (strchr("0235689",digit) != nullptr)
+    drawQuad(x + g, y + h,
+            x + w - g, y + h,
+            x + w - t - g, y + h - t,
+            x + t + g, y + h - t);
 
-    // Bottom-Left Segment
-    if (strchr("0268",digit) != nullptr)
-      drawQuad(x, y + half_h + gh2,
-             x + t, y + half_h + gh2,
-             x + t, y + h - t - g,
-             x, y + h - g);
+  // Bottom-Left Segment
+  if (strchr("0268",digit) != nullptr)
+    drawQuad(x, y + half_h + gh2,
+            x + t, y + half_h + gh2,
+            x + t, y + h - t - g,
+            x, y + h - g);
 
-    // Top-Left Segment
-    if (strchr("045689",digit) != nullptr)
-      drawQuad(x, y + g,
-             x + t, y + t + g,
-             x + t, y + half_h - gh1,
-             x, y + half_h - gh1);
+  // Top-Left Segment
+  if (strchr("045689",digit) != nullptr)
+    drawQuad(x, y + g,
+            x + t, y + t + g,
+            x + t, y + half_h - gh1,
+            x, y + half_h - gh1);
 
-    // Middle Segment
-    if (strchr("2345689",digit) != nullptr)
-      drawQuad(x + t + g, y + half_h - t / 2,
-             x + w - t - g, y + half_h - t / 2,
-             x + w - t - g, y + half_h + t / 2,
-             x + t + g, y + half_h + t / 2);
+  // Middle Segment
+  if (strchr("2345689",digit) != nullptr)
+    drawQuad(x + t + g, y + half_h - t / 2,
+            x + w - t - g, y + half_h - t / 2,
+            x + w - t - g, y + half_h + t / 2,
+            x + t + g, y + half_h + t / 2);
 }
 
 // Draws the full screen, Network SouthEast style clock
@@ -1166,12 +1230,14 @@ bool isItNightTime() {
   }
 }
 
-// Set the brightness to the correct values
+// Set the volume / brightness to the correct values
 void configDayNight() {
   if (isNightTime) {
     u8g2.setContrast(brightnessNight);
+    if (audioInitialised) mp3Player.setVolume(audioVolumeNight);
   } else {
     u8g2.setContrast(brightness);
+    if (audioInitialised) mp3Player.setVolume(audioVolume);
   }
 }
 
@@ -1179,6 +1245,94 @@ void configDayNight() {
 void updateMyUrl() {
   IPAddress ip = WiFi.localIP();
   snprintf(myUrl,sizeof(myUrl),"http://%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);
+}
+
+void streamScreenBMP(U8G2 &u8g2, AsyncWebServerRequest *request) {
+  const uint8_t *buf = u8g2.getBufferPtr();
+  if (!buf) {
+    request->send(500, "text/plain", "U8g2 buffer unavailable");
+    return;
+  }
+
+  // Physical buffer dimensions (256x64 for SSD1322)
+  const uint16_t width         = u8g2.getBufferTileWidth() * 8;
+  const uint16_t height        = u8g2.getBufferTileHeight() * 8;
+  const uint32_t rowStride     = ((width + 31) / 32) * 4;
+  const uint32_t pixelDataSize = rowStride * height;
+  const uint32_t fileSize      = 62 + pixelDataSize;
+
+  // Fixed 62-byte BMP header + 2-color palette (captured by value for async callbacks)
+  const std::array<uint8_t, 62> header = {{
+    // BITMAPFILEHEADER (14 bytes)
+    'B', 'M',
+    (uint8_t)(fileSize), (uint8_t)(fileSize >> 8),
+    (uint8_t)(fileSize >> 16), (uint8_t)(fileSize >> 24),
+    0, 0, 0, 0,
+    62, 0, 0, 0,
+
+    // BITMAPINFOHEADER (40 bytes)
+    40, 0, 0, 0,
+    (uint8_t)(width), (uint8_t)(width >> 8),
+    (uint8_t)(width >> 16), (uint8_t)(width >> 24),
+    (uint8_t)(height), (uint8_t)(height >> 8),
+    (uint8_t)(height >> 16), (uint8_t)(height >> 24),
+    1, 0,
+    1, 0,
+    0, 0, 0, 0,
+    (uint8_t)(pixelDataSize), (uint8_t)(pixelDataSize >> 8),
+    (uint8_t)(pixelDataSize >> 16), (uint8_t)(pixelDataSize >> 24),
+    0, 0, 0, 0,
+    0, 0, 0, 0,
+    2, 0, 0, 0,
+    2, 0, 0, 0,
+    // Color Table (8 bytes, BGRA)
+    0x00, 0x00, 0x00, 0x00, // Index 0: Black (pixel off)
+    0xFF, 0xFF, 0xFF, 0x00  // Index 1: White (pixel on)
+  }};
+
+  AsyncWebServerResponse *response = request->beginResponse(
+    "image/bmp",
+    fileSize,
+    [buf, width, height, rowStride, fileSize, header](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+      if (index >= fileSize) return 0;
+
+      const size_t bytesToWrite = (maxLen < (fileSize - index)) ? maxLen : (fileSize - index);
+
+      for (size_t i = 0; i < bytesToWrite; i++) {
+        const size_t pos = index + i;
+
+        if (pos < header.size()) {
+          buffer[i] = header[pos];
+        } else {
+          const size_t   dataOffset = pos - header.size();
+          const uint16_t bmpRow     = dataOffset / rowStride;
+          const uint16_t rowByte    = dataOffset % rowStride;
+          const uint16_t y          = (height - 1) - bmpRow; // BMP stores rows bottom-to-top
+          const uint16_t xStart     = rowByte * 8;
+
+          uint8_t outByte = 0;
+          if (xStart < width) {
+            const uint32_t pageOffset = (y >> 3) * width;
+            const uint8_t  u8g2Mask   = 1 << (y & 7);
+            const uint8_t  bits       = ((width - xStart) < 8) ? (width - xStart) : 8;
+
+            for (uint8_t bit = 0; bit < bits; bit++) {
+              if (buf[pageOffset + xStart + bit] & u8g2Mask) {
+                outByte |= (0x80 >> bit);
+              }
+            }
+          }
+          buffer[i] = outByte;
+        }
+      }
+
+      return bytesToWrite;
+    }
+  );
+
+  // Prevent browsers from caching live screen captures
+  response->addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  request->send(response);
 }
 
 /*
@@ -1239,7 +1393,7 @@ void saveFirmwareInfo() {
 
 // Write a default config file so that the Web GUI works initially (force Tube mode if no NR token)
 void writeDefaultConfig() {
-  String defaultConfig = "{\"crs\":\"\",\"station\":\"\",\"lat\":0,\"lon\":0,\"weather\":true,\"sleep\":false,\"showDate\":false,\"showBus\":false,\"update\":true,\"sleepStarts\":\"23:00\",\"sleepEnds\":\"08:00\",\"brightness\":20,\"tubeId\":\"\",\"tubeName\":\"\",\"mode\":" + String((!nrToken[0] && rdmDeparturesApiKey=="")?"1":"0") + "}";
+  String defaultConfig = "{\"crs\":\"\",\"station\":\"\",\"lat\":0,\"lon\":0,\"weather\":true,\"sleep\":false,\"showDate\":false,\"showBus\":false,\"update\":true,\"sleepStarts\":\"23:00\",\"sleepEnds\":\"08:00\",\"brightness\":20,\"fastRefresh\":true,\"tubeId\":\"\",\"tubeName\":\"\",\"mode\":" + String((!nrToken[0] && rdmDeparturesApiKey=="")?"1":"0") + "}";
   saveFile("/config.json",defaultConfig);
   resetLocationIds();
   saveFirmwareInfo();
@@ -1353,10 +1507,18 @@ void loadConfig(bool coldBoot = false, boardModes requestedMode = MODE_LOADCONFI
         if (settings["hostname"].is<const char*>())   strlcpy(hostname, settings["hostname"], sizeof(hostname));
         if (settings["wsdlHost"].is<const char*>())   strlcpy(wsdlHost, settings["wsdlHost"], sizeof(wsdlHost));
         if (settings["wsdlAPI"].is<const char*>())    strlcpy(wsdlAPI, settings["wsdlAPI"], sizeof(wsdlAPI));
+        if (settings["enableAudio"].is<bool>())       enableAudioAnnouncements = settings["enableAudio"];
+        if (settings["enableAudioCalling"].is<bool>()) enableAudioCallingList = settings["enableAudioCalling"];
+        if (settings["enableSecAnnouncements"].is<bool>()) enableSecAnnouncments = settings["enableSecAnnouncements"];
+        if (settings["volume"].is<int>())             audioVolume = settings["volume"];
+        if (settings["volumeNight"].is<int>())        audioVolumeNight = settings["volumeNight"];
+        if (settings["voice"].is<int>())              voice = settings["voice"];
+        if (settings["limitTalk"].is<int>())          limitTalk = settings["limitTalk"].as<int>() * 1000;
         if (settings["showDate"].is<bool>())          dateEnabled = settings["showDate"];
         if (settings["showBus"].is<bool>())           enableBus = settings["showBus"];
         if (settings["showFullCalling"].is<bool>())   showFullCalling = settings["showFullCalling"];
         if (settings["showFullMsgs"].is<bool>())      showFullMsgs = settings["showFullMsgs"];
+        if (settings["showFormation"].is<bool>())     showFormation = settings["showFormation"];
         if (settings["showClockNoServices"].is<bool>()) showClockNoServices = settings["showClockNoServices"];
         if (settings["sleep"].is<bool>())             sleepEnabled = settings["sleep"];
         if (settings["darkSleep"].is<bool>())         sleepClock = !settings["darkSleep"];
@@ -1372,7 +1534,8 @@ void loadConfig(bool coldBoot = false, boardModes requestedMode = MODE_LOADCONFI
         else if (settings["sleepEnds"].is<int>()) sleepEnds = settings["sleepEnds"].as<int>() * 60;  // handle legacy setting
         if (settings["brightness"].is<int>())         brightness = settings["brightness"];
         if (settings["brightnessNight"].is<int>())    brightnessNight = settings["brightnessNight"];
-        if (settings["longPressClock"].is<bool>())    longPressClock = settings["longPressClock"];
+        if (settings["longPressAction"].is<int>())    longPressAction = settings["longPressAction"];
+        if (settings["doublePressAction"].is<int>())  doublePressAction = settings["doublePressAction"];
         if (settings["sleepUseBigClock"].is<bool>())  useNSEclockForSleep = (settings["sleepUseBigClock"] && sleepClock);
 
         if (settings["noScroll"].is<bool>())          noScrolling = settings["noScroll"];
@@ -1562,6 +1725,12 @@ void softResetBoard(boardModes requestedMode) {
     setenv("TZ",ukTimezone,1);
   }
   tzset();
+
+  if (audioInitialised && enableAudioAnnouncements) {
+    // Clear the audio queue
+    xQueueReset(audioQueue);
+  }
+
   u8g2.clearBuffer();
   drawStartupHeading();
   if (requestedMode==MODE_NEXTMODE) centreText("Switching modes...",53);
@@ -1591,6 +1760,7 @@ void softResetBoard(boardModes requestedMode) {
   line3Service = 0;
   prevService = 0;
   fetchComplete = false;
+  currentServiceId[0] = '\0';
   nextSchedulerCheck = millis()+10000;
   if (!weatherEnabled) weatherMsg[0] = '\0';
   else if (!prevWeatherEnabled) {
@@ -1946,9 +2116,36 @@ void drawStationBoard() {
           if (line2[numMessages][0]) numMessages++;
         }
         if (station.service[0].trainLength) {
-          // Add the number of carriages message
-          sprintf(line2[numMessages],"This train is formed of %d coaches.",station.service[0].trainLength);
-          numMessages++;
+          if (showFormation) {
+            int p=0;
+            line2[numMessages][p++] = '\xD7'; // Start of train
+            if (station.coach[0].number[0]) {
+              // Detailed formation data available
+              for (int i=0;i<station.service[0].trainLength;++i) {
+                line2[numMessages][p++] = '\xC7';
+                for (int j=0;j<strlen(station.coach[i].number);++j) line2[numMessages][p++] = toupper(station.coach[i].number[j]) + 152;
+                if (station.coach[i].data & 1) line2[numMessages][p++] = '\xD4'; // "1st"
+                if (station.coach[i].data & 8) line2[numMessages][p++] = '\xD3'; // Wheelchair icon
+                else if (station.coach[i].data & 4) line2[numMessages][p++] = '\xD5'; // Toilet icon
+                line2[numMessages][p++] = '\xC7';
+                if (i < station.service[0].trainLength-1) line2[numMessages][p++] = '\xD2';
+              }
+            } else {
+              // Add the number of carriages
+              for (int i=0;i<station.service[0].trainLength;++i) {
+                line2[numMessages][p++] = '\xC7';
+                line2[numMessages][p++] = '\xC7';
+                line2[numMessages][p++] = '\xC7';
+                if (i < station.service[0].trainLength-1) line2[numMessages][p++] = '\xD2';
+              }
+            }
+            line2[numMessages][p++] = '\xD8';
+            line2[numMessages][p] = '\0';
+            numMessages++;
+          } else {
+            sprintf(line2[numMessages],"This train is formed of %d coaches.",station.service[0].trainLength);
+            numMessages++;
+          }
         }
       }
 
@@ -2297,15 +2494,21 @@ String getContentType(String filename) {
     return "image/svg+xml";
   } else if (filename.endsWith(".webp")) {
     return "image/webp";
+  } else if (filename.endsWith(".bmp")) {
+    return "image/bmp";
   }
-  return "text/plain";
+  return "text/html";
 }
 
 // Stream a file from the file system
-bool handleStreamFile(String filename, AsyncWebServerRequest *request) {
+bool handleStreamFile(String filename, AsyncWebServerRequest *request, bool isGzip = false) {
   if (LittleFS.exists(filename)) {
     String contentType = getContentType(filename);
-    request->send(LittleFS,filename,contentType);
+    AsyncWebServerResponse *response = request->beginResponse(LittleFS, filename, contentType);
+    if (isGzip) {
+      response->addHeader("Content-Encoding", "gzip");
+    }
+    request->send(response);
     return true;
   } else return false;
 }
@@ -2474,6 +2677,7 @@ void handleInfo(AsyncWebServerRequest *request) {
   if (ghUpdate.releaseId.length()) {
     message+="\nGithub: " + ghUpdate.releaseId;
   }
+  message+="\nDFPlayer status: " + String(DFStatus) + " / " + String(DFError) + "\nLast tap: " + String(button.secsSinceLastTap()) + "s";
 
   if (schedulerActive) message+="\nScheduler active, next event at " + String(nextSlotEventTime);
   else if (carouselActive) message+="\nCarousel active, next event at " + String(nextSlotEventTime);
@@ -2517,13 +2721,14 @@ void handleRoot(AsyncWebServerRequest *request) {
   if (!apiKeys) {
     if (LittleFS.exists("/keys.htm")) handleStreamFile("/keys.htm",request); else handleStreamGzipFlashFile("/keys.htm",keyshtm,sizeof(keyshtm),request);
   } else {
-    if (LittleFS.exists("/index_d.htm")) handleStreamFile("/index_d.htm",request); else handleStreamGzipFlashFile("/index.htm",indexhtm,sizeof(indexhtm),request);
+    if (LittleFS.exists("/index_d.htm")) handleStreamFile("/index_d.htm",request,true); else handleStreamGzipFlashFile("/index.htm",indexhtm,sizeof(indexhtm),request);
   }
 }
 
 // Send the firmware version to the client (called from index.htm)
 void handleFirmwareInfo(AsyncWebServerRequest *request) {
-  String response = "{\"firmware\":\"B" + String(VERSION_MAJOR) + "." + String(VERSION_MINOR) + "-W" + String(WEBAPPVER_MAJOR) + "." + String(WEBAPPVER_MINOR) + "\"}";
+  String response = "{\"firmware\":\"B" + String(VERSION_MAJOR) + "." + String(VERSION_MINOR) + "-W" + String(WEBAPPVER_MAJOR) + "." + String(WEBAPPVER_MINOR) + "\",\n\"voices\":" + (audioInitialised?2:0) + "}";
+
   request->send(200,contentTypeJson,response);
 }
 
@@ -2591,11 +2796,121 @@ void handleControl(AsyncWebServerRequest *request) {
   if (request->hasParam("clock")) {
     if (request->getParam("clock")->value() == "1") sleepClock=true; else sleepClock=false;
   }
+  if (request->hasParam("mute")) {
+    if (audioInitialised && enableAudioAnnouncements) {
+      if (request->getParam("mute")->value() == "1") {
+        if (!audioMuted) {
+          xQueueReset(audioQueue);
+          addAudioToQueue(1,8); // "Audio Off"
+          audioMuted = true;
+          updateSystemIcons();
+        } else audioMuted = true;
+      } else {
+        if (audioMuted) {
+          addAudioToQueue(1,9);  // "Audio On"
+          audioMuted = false;
+          updateSystemIcons();
+        } else audioMuted = false;
+      }
+    }
+  }
+
   resp += (isSleeping || forcedSleep) ? "true":"false";
   resp += ",\"display\":";
   resp += (sleepClock || (!isSleeping && !forcedSleep)) ? "true":"false";
+  if (audioInitialised) {
+    resp += ",\"mute\":";
+    resp += (audioMuted ? "true":"false");
+  }
   resp += "}";
   request->send(200, contentTypeJson, resp);
+}
+
+void handleVolume(AsyncWebServerRequest *request) {
+  if (request->hasParam("v") && audioInitialised && enableAudioAnnouncements) {
+    int v = request->getParam("v")->value().toInt();
+    if (v>=0 && v<=30) {
+      // set the new volume
+      mp3Player.setVolume(v);
+      // Reset the queue
+      xQueueReset(audioQueue);
+      addAudioToQueue(1,27);  // "Volume level"
+      addNumberToAudioQueue(v);
+    }
+  }
+  request->send(200, contentTypeText, "OK");
+}
+
+void handleDftest(AsyncWebServerRequest *request) {
+  char h[16];
+
+  if (!testingDF && DfTestResults[0]==0) {
+    for (int i=0;i<10;++i) DfTestResults[i]=0;
+    testingDF = true;
+  }
+
+  String resp = "<h6>Audio Player Performance Test</h6>";
+  for (int i=1;i<=DfTestResults[0];++i) {
+    switch (i) {
+      case 1:
+        if (DfTestResults[1] == 2) resp += "Module reset OK in " + String(DfTestResults[2]) + "ms<br>";
+        else if (DfTestResults[1] == -2)  {
+          resp += "Module reset timed out, no hardware found.<br>";
+          DfTestResults[0] = 0;
+          testingDF = false;
+        } else {
+          sprintf(h,"[%02X]-[%04X]",-DfTestResults[1],mp3Player.getLastResult());
+          resp += "Module reset failed " + String(h) + ". <b>Check SD Card</b><br>";
+          DfTestResults[0] = 0;
+          testingDF = false;
+        }
+        break;
+
+      case 3:
+        if (DfTestResults[3]>=0) resp += "Module reports firmware version <b>" + String(DfTestResults[3]) + "</b><br>";
+        else resp += "Module did not return valid firmware version [" + String(DfTestResults[3]) + "]<br>";
+        break;
+
+      case 4:
+        if (DfTestResults[4] == SPEECHPACK_VOICE_FILES) resp += "Module returns file count (" + String(DfTestResults[4]) + ") correctly";
+        else if (DfTestResults[4] < 0) resp += "Module does not handle file count command [" + String(DfTestResults[4]) + "]";
+        else resp += "Module reports " + String(DfTestResults[4]) + " files on card (expected " + String(SPEECHPACK_VOICE_FILES) + ").";
+        resp += "<br><br>";
+        break;
+
+      case 5:
+      case 6:
+      case 7:
+      case 8:
+        if (DfTestResults[i]) resp += "Output delay for test #" + String(i-4) + " - " + String(DfTestResults[i]) + "ms<br>";
+        break;
+      case 9:
+        testingDF = false;
+        DfTestResults[0] = 0;
+        int hiMs = 0;
+        for (int j=5;j<9;++j) if (DfTestResults[j]>hiMs) hiMs = DfTestResults[j];
+        if (hiMs==0) resp += "<b>Enable audio announcements</b> to rate module performance";
+        else {
+          String rating = "Poor";
+          if (hiMs<400) rating = "Very Good";
+          else if (hiMs<800) rating = "Good";
+          else if (hiMs<1200) rating = "Average";
+          resp += "<br>Audio module speed rating: <b>" + rating + "</b>";
+        }
+        break;
+    }
+  }
+
+  if (testingDF) {
+    resp += "<br>Please wait, testing continues...";
+  } else {
+    resp += "<br><br>Test complete.";
+  }
+
+  AsyncWebServerResponse *response = request->beginResponse(200, contentTypeText, resp);
+  if (testingDF) response->addHeader("Refresh", "3; url=/dftest");
+
+  request->send(response);
 }
 
 /*
@@ -2677,16 +2992,218 @@ void handleStationPicker(AsyncWebServerRequest *request)
  * Setup / Loop functions
 */
 
+bool playPrimaryService() {
+
+  char speechFile[24];
+  int hour, minute;
+  SearchResult res;
+
+  if (!audioInitialised || !enableAudioAnnouncements || audioMuted || station.numServices==0) return false;
+
+  bool result = addAudioToQueue(1,1,200); // ding dong
+  if (station.service[0].isCancelled) {
+    // "operating company"
+    if (find_opco_code(station.service[0].opcoId,&res)) {
+      result = result && addAudioToQueue(res.folder,res.file);
+      // "regret to announce the cancellation of the"
+      result = result && addAudioToQueue(1,11);
+    } else {
+      // "We regret to announce the cancellation of the"
+      result = result && addAudioToQueue(1,31);
+    }
+  } else {
+    if (station.platformAvailable && station.service[0].platform[0] && (isdigit(station.service[0].platform[0]) || (station.service[0].platform[0] >= 'A' && station.service[0].platform[0] <= 'D')) && strcmp(station.service[0].platform,"BUS")) {
+      if (station.service[0].atPlatform) {
+        // "The train now standing at platform "
+        result = result && addAudioToQueue(1,16);
+      } else {
+        // "The next train departing from platform "
+        result = result && addAudioToQueue(1,12);
+      }
+      // ##
+      if (find_short_code(station.service[0].platform,&res)) result = result & addAudioToQueue(res.folder,res.file);
+      if (station.service[0].atPlatform) {
+        // "is the"
+        result = result && addAudioToQueue(1,17);
+      } else {
+        // "will be the"
+        result = result && addAudioToQueue(1,28);
+      }
+    } else {
+      // No platform information available
+      if (station.service[0].serviceType == BUS) {
+        //"The next service departing will be the"
+        result = result && addAudioToQueue(1,29);
+      } else {
+        // "The next train departing will be the"
+        result = result && addAudioToQueue(1,13);
+      }
+    }
+  }
+  sscanf(station.service[0].sTime, "%d:%d", &hour, &minute);
+  // "hour"
+  sprintf(speechFile,"%d",hour);
+  if (find_short_code(speechFile,&res)) result = result & addAudioToQueue(res.folder,res.file);
+  // "minute"
+  sprintf(speechFile,"%02d",minute);
+  if (find_short_code(speechFile,&res)) result = result && addAudioToQueue(res.folder,res.file);
+
+  if (!station.service[0].isCancelled) {
+    if (find_opco_code(station.service[0].opcoId,&res)) {
+      // "operating company service to"
+      result = result && addAudioToQueue(res.folder+1, res.file);
+    } else {
+      // "service to"
+      result = result && addAudioToQueue(1,24);
+    }
+  } else {
+    // "service to"
+    result = result && addAudioToQueue(1,24);
+  }
+
+  // "destination"
+  if (find_station_by_crs(station.service[0].destinationCrs,&res)) result = result && addAudioToQueue(res.folder,res.file);
+
+  if (station.service[0].viaCrs[0]) {
+    // "via"
+    result = result && addAudioToQueue(1,26);
+    // "destination"
+    if (find_station_by_crs(station.service[0].viaCrs,&res)) result = result && addAudioToQueue(res.folder,res.file);
+    if (station.service[0].viaCrs2[0]) {
+      result = result && addAudioToQueue(1,2);
+      if (find_station_by_crs(station.service[0].viaCrs2,&res)) result = result && addAudioToQueue(res.folder,res.file);
+    }
+  }
+
+  if (!station.service[0].isCancelled) {
+    if (station.service[0].serviceType == BUS) {
+      // "This is a bus service"
+      result = result && addAudioToQueue(1,10,500);
+    }
+    if (enableAudioCallingList) {
+      const char *p = station.callingCrs;
+
+      int count = 0;
+      // "calling at"
+      result = result && addAudioToQueue(1,6,200);
+
+      while (*p) {
+        // Skip separators
+        while (*p == ' ' || *p == ',') p++;
+        if (*p == '\0') break;
+
+        // Start of code
+        const char *codeStart = p;
+
+        // Find end of code
+        while (*p && *p != ',' && *p != ' ') p++;
+
+        const char *codeEnd = p;
+        size_t len = codeEnd - codeStart;
+
+        // Only accept 3‑letter CRS codes
+        if (len == 3) {
+          sprintf(speechFile, "%.3s",codeStart);
+          count++;
+
+          // Peek ahead: is there another code after this?
+          const char *q = p;
+          while (*q == ' ' || *q == ',') q++;
+
+          bool hasMore = (*q != '\0');
+
+          if (hasMore) {
+            // Normal item
+            if (find_station_by_crs(speechFile,&res)) result = result && addAudioToQueue(res.folder,res.file,0);
+          } else {
+            // Last item
+            if (count > 1) {
+              result = result && addAudioToQueue(1,2,250);   // "and"
+              if (find_station_by_crs(speechFile,&res)) result = result && addAudioToQueue(res.folder,res.file,100);
+            } else {
+              if (find_station_by_crs(speechFile,&res)) result = result && addAudioToQueue(res.folder,res.file,100);
+              result = result && addAudioToQueue(1,21,250);   // "only"
+            }
+          }
+        }
+      }
+    }
+
+    if (station.service[0].trainLength) {
+      // "This train is formed of"
+      result = result && addAudioToQueue(1,25);
+      // number of coaches
+      result = result && addNumberToAudioQueue(station.service[0].trainLength);
+      // "coaches"
+      result = result && addAudioToQueue(1,23);
+    }
+
+    switch (station.service[0].classesAvailable) {
+      case 1:
+        // "first class seating only"
+        result = result && addAudioToQueue(1,3);
+        break;
+      case 2:
+        // "standard class seating only"
+        result = result && addAudioToQueue(1,4);
+        break;
+      case 3:
+        // "first and standard class seating is available"
+        result = result && addAudioToQueue(1,5);
+        break;
+    }
+  } else {
+    // Train is cancelled, do we have a matching explanation
+    if (station.serviceMessage[0]) {
+      for (int i=0;i<NUM_REASONS;++i) {
+        if (std::strstr(station.serviceMessage,problemReasons[i])) {
+          result = result && addAudioToQueue(5,i+1);
+          break;
+        }
+      }
+    }
+  }
+
+  int delayMins = 0;
+  if (!station.service[0].isCancelled && isDigit(station.service[0].etd[0])) {
+    delayMins = rdmRailData.timeDiff(station.service[0].etd,station.service[0].sTime);
+  }
+  if ((delayMins > 5 || station.service[0].isDelayed || strcmp(station.service[0].etd,"Delayed")==0) && !station.service[0].isCancelled) {
+    if (find_opco_code(station.service[0].opcoId,&res)) {
+      // "operating company"
+      result = result && addAudioToQueue(res.folder,res.file,200);
+      // "apologises for the late running of this service"
+      result = result && addAudioToQueue(1,30);
+    } else {
+      // "we apologise for the late running of this service"
+      result = result && addAudioToQueue(1,32);
+    }
+    // Check if we have a reason
+    if (station.serviceMessage[0]) {
+      for (int i=0;i<NUM_REASONS;++i) {
+        if (std::strstr(station.serviceMessage,problemReasons[i])) {
+          result = result && addAudioToQueue(5,i+1);
+          break;
+        }
+      }
+    }
+  }
+
+  lastAnnouncement = millis();
+  return result;
+}
+
+
 //
 // The main processing cycle for the National Rail Departures Board
 //
 void departureBoardLoop() {
 
   if (millis() > nextDataUpdate && !fetchInProgress && lastUpdateResult != UPD_UNAUTHORISED && !isSleeping && wifiConnected) {
-    if (!firstLoad) showUpdateIcon(true);
     // Initiate a background update on Core 0
     fetchMode = FETCH_BOARD;
     fetchInProgress = true;
+    if (!firstLoad) updateSystemIcons();
     xTaskNotifyGive(fetchTaskHandle);
     if (firstLoad) {
       waitForFirstLoad();
@@ -2694,7 +3211,7 @@ void departureBoardLoop() {
     }
   }
 
-  if (fetchComplete && updateIconVisible) showUpdateIcon(false);
+  if (fetchComplete && updateIconVisible) updateSystemIcons();
 
   if (fetchComplete && lastUpdateResult == UPD_SEC_CHANGE && !isScrollingService && !isSleeping) {
     fetchComplete = false;
@@ -2746,7 +3263,23 @@ void departureBoardLoop() {
     }
   }
 
-  if (millis()>timer && numMessages && !isScrollingStops && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noScrolling && !noDataLoaded && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+  if (audioInitialised && enableAudioAnnouncements && station.numServices && strcmp(station.service[0].serviceId,currentServiceId) && (millis()-lastAnnouncement >= limitTalk || !lastAnnouncement)) {
+    strlcpy(currentServiceId,station.service[0].serviceId,sizeof(currentServiceId));
+    playPrimaryService();
+  } else if (audioInitialised && enableAudioAnnouncements && !audioMuted && enableSecAnnouncments && (millis()-lastAnnouncement >= limitTalk || !lastAnnouncement) && millis()-lastSecAnnouncement >= limitTalk) {
+    // Play a security announcement every 4 to 10 mins
+    if (millis()-lastSecAnnouncement > random(240000,600000)) {
+      lastSecAnnouncement = millis();
+      // Get a random security message, different to the last one
+      uint8_t secMsg = lastSecMessage;
+      while (secMsg == lastSecMessage) secMsg = random(33,44);
+      lastSecMessage = secMsg;
+      addAudioToQueue(1,1,2000);
+      addAudioToQueue(1,secMsg);
+    }
+  }
+
+  if (millis()>timer && numMessages && !isScrollingStops && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noScrolling && !noDataLoaded) {
     // Need to start a new scrolling messages line
     prevMessage = currentMessage;
     prevScrollStopsLength = scrollStopsLength;
@@ -2761,7 +3294,7 @@ void departureBoardLoop() {
 
   // Check if there's a via destination
   if (millis()>viaTimer) {
-    if (station.numServices && station.service[0].via[0] && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noDataLoaded && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+    if (station.numServices && station.service[0].via[0] && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noDataLoaded) {
       isShowingVia = !isShowingVia;
       drawPrimaryService(isShowingVia);
       u8g2.updateDisplayArea(0,1,32,3);
@@ -2769,7 +3302,7 @@ void departureBoardLoop() {
     }
   }
 
-  if (millis()>serviceTimer && !isScrollingService && !isSleeping && !noServiceClockIsActive && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED && !noDataLoaded && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+  if (millis()>serviceTimer && !isScrollingService && !isSleeping && !noServiceClockIsActive && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED) {
     // Need to change to the next service if there is one
     if ((station.numServices <= 1 || (station.numServices==2 && noScrolling)) && !weatherMsg[0]) {
       // There's no other services and no weather so just so static attribution.
@@ -2790,26 +3323,39 @@ void departureBoardLoop() {
   }
 
   if (isScrollingStops && millis()>timer && !isSleeping && !noScrolling) {
-    blankArea(msgMargin,msgLine,msgWidth,9);
-    u8g2.setClipWindow(msgMargin,msgLine,SCREEN_WIDTH,msgLine+9);
+    blankArea(msgMargin,msgLine,msgWidth,10);
+    u8g2.setClipWindow(msgMargin,msgLine,SCREEN_WIDTH,msgLine+10);
     if (scrollStopsYpos) {
       // we're scrolling up the message initially
       // if the previous message didn't scroll then we need to scroll it up off the screen
       if (prevScrollStopsLength && prevScrollStopsLength<msgWidth) {
-        if (strncmp("Calling",line2[prevMessage],7)) centreText(line2[prevMessage],scrollStopsYpos+msgLine-12,msgMargin,msgWidth);
-        else u8g2.drawStr(msgMargin,scrollStopsYpos+msgLine-12,line2[prevMessage]); // Handle very short calling at lists
+        if (strncmp("Calling",line2[prevMessage],7)) {
+          centreText(line2[prevMessage],scrollStopsYpos+msgLine-12,msgMargin,msgWidth);
+        } else {
+          u8g2.drawStr(msgMargin,scrollStopsYpos+msgLine-12,line2[prevMessage]); // Handle very short calling at lists
+        }
       }
-      if (scrollStopsLength<msgWidth && strncmp("Calling",line2[currentMessage],7)) centreText(line2[currentMessage],scrollStopsYpos+msgLine-2,msgMargin,msgWidth); // Centre text if it fits
-      else u8g2.drawStr(msgMargin,scrollStopsYpos+msgLine-2,line2[currentMessage]);
+      if (scrollStopsLength<msgWidth && strncmp("Calling",line2[currentMessage],7)) {
+        centreText(line2[currentMessage],scrollStopsYpos+msgLine-2,msgMargin,msgWidth); // Centre text if it fits
+      } else {
+        u8g2.drawStr(msgMargin,scrollStopsYpos+msgLine-2,line2[currentMessage]);
+      }
       scrollStopsYpos--;
-      if (scrollStopsYpos==0) timer=millis()+1500;
+      if (scrollStopsYpos==0) {
+        if (line2[currentMessage][0] == '\xD7') timer=millis()+3000;
+        else timer=millis()+1500;
+      }
     } else {
       // we're scrolling left
-      if (scrollStopsLength<msgWidth && strncmp("Calling",line2[currentMessage],7)) centreText(line2[currentMessage],msgLine-1,msgMargin,msgWidth); // Centre text if it fits
-      else u8g2.drawStr(scrollStopsXpos,msgLine-1,line2[currentMessage]);
+      if (scrollStopsLength<msgWidth && strncmp("Calling",line2[currentMessage],7)) {
+        centreText(line2[currentMessage],msgLine-1,msgMargin,msgWidth); // Centre text if it fits
+      } else {
+        u8g2.drawStr(scrollStopsXpos,msgLine-1,line2[currentMessage]);
+      }
       if (scrollStopsLength < msgWidth) {
         // we don't need to scroll this message, it fits so just set a longer timer
-        timer=millis()+6000;
+        if (line2[currentMessage][0] == '\xD7') timer=millis()+8000;
+        else timer=millis()+6000;
         isScrollingStops=false;
       } else {
         scrollStopsXpos--;
@@ -2859,16 +3405,16 @@ void undergroundArrivalsLoop() {
   bool fullRefresh = false;
 
   if (millis()>nextDataUpdate && !fetchInProgress && !isSleeping && wifiConnected) {
-    if (!firstLoad) showUpdateIcon(true);
     // Initiate a background update on Core 0
     fetchMode = FETCH_BOARD;
     fetchInProgress = true;
+    if (!firstLoad) updateSystemIcons();
     xTaskNotifyGive(fetchTaskHandle);
     if (firstLoad) waitForFirstLoad();
     if (lastUpdateResult == UPD_NO_CHANGE) lastUpdateResult = UPD_SUCCESS;
   }
 
-  if (fetchComplete && updateIconVisible) showUpdateIcon(false);
+  if (fetchComplete && updateIconVisible) updateSystemIcons();
 
   if (fetchComplete && lastUpdateResult == UPD_NO_CHANGE && !isScrollingPrimary && !isSleeping) {
     fetchComplete = false;
@@ -2908,7 +3454,7 @@ void undergroundArrivalsLoop() {
 
   // Check if we're showing currentLocation
   if (showTubeCurrentLocation && millis()>viaTimer) {
-    if (station.numServices && station.origin[0] && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noDataLoaded && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+    if (station.numServices && station.origin[0] && !isSleeping && lastUpdateResult!=UPD_UNAUTHORISED && !noDataLoaded) {
       isShowingVia = !isShowingVia;
       drawUndergroundService(0,ULINE1,isShowingVia);
       u8g2.updateDisplayArea(0,1,32,3);
@@ -2917,7 +3463,7 @@ void undergroundArrivalsLoop() {
   }
 
   // Scrolling the additional services
-  if (millis()>serviceTimer && !isScrollingService && !isSleeping && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+  if (millis()>serviceTimer && !isScrollingService && !isSleeping && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED) {
     if (station.numServices<=2 && numMessages==1 && attributionScrolled) {
       // There are no additional services to scroll in so static attribution.
       serviceTimer = millis() + 30000;
@@ -3033,16 +3579,16 @@ void busDeparturesLoop() {
   bool fullRefresh = false;
 
   if (millis()>nextDataUpdate && !fetchInProgress && !isSleeping && wifiConnected) {
-    if (!firstLoad) showUpdateIcon(true);
     // Initiate a background update on Core 0
     fetchMode = FETCH_BOARD;
     fetchInProgress = true;
+    if (!firstLoad) updateSystemIcons();
     xTaskNotifyGive(fetchTaskHandle);
     if (firstLoad) waitForFirstLoad();
     if (lastUpdateResult == UPD_NO_CHANGE) lastUpdateResult = UPD_SUCCESS;
   }
 
-  if (fetchComplete && updateIconVisible) showUpdateIcon(false);
+  if (fetchComplete && updateIconVisible) updateSystemIcons();
 
   if (fetchComplete && lastUpdateResult == UPD_NO_CHANGE) {
     fetchComplete=false;
@@ -3079,7 +3625,7 @@ void busDeparturesLoop() {
   }
 
   // Scrolling the additional services
-  if (millis()>serviceTimer && !isScrollingPrimary && !isScrollingService && !isSleeping && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED && dataLoadFailure <= MAX_IGNORED_ERRORS) {
+  if (millis()>serviceTimer && !isScrollingPrimary && !isScrollingService && !isSleeping && !noDataLoaded && lastUpdateResult!=UPD_UNAUTHORISED) {
     // Need to change to the next service if there is one
     if (station.numServices<=2 && messages.numMessages==1) {
       // There are no additional services or weather to scroll in so static attribution.
@@ -3173,6 +3719,80 @@ void busDeparturesLoop() {
   }
 }
 
+void actionTap(byte action) {
+  if (action == 1) {
+    NSEclockIsActive = !NSEclockIsActive;
+  } else if (action == 2) {
+    if (audioInitialised && enableAudioAnnouncements) {
+      audioMuted = !audioMuted;
+      xQueueReset(audioQueue);
+      if (!audioMuted) addAudioToQueue(1,9);  // "Audio On"
+      else addAudioToQueue(1,8); // "Audio Off"
+      updateSystemIcons();
+    }
+  }
+}
+
+void doDFPlayerTest() {
+  if (audioInitialised && enableAudioAnnouncements) xQueueReset(audioQueue);
+
+  DFStatus = mp3Player.reset(true);
+  DfTestResults[1] = DFStatus;
+  DfTestResults[2] = mp3Player.responseTimeMs;
+  DfTestResults[0] = 1;
+  delay(2000); // wait for reset to finish
+
+  int fw = mp3Player.query(DFP_CMD_FIRMWARE);
+  DfTestResults[3] = fw;
+  DfTestResults[0] = 3;
+
+  int tracks = mp3Player.query(DFP_CMD_TOTAL_TRACKS_SD,0,5);
+  DfTestResults[4] = tracks;
+  DfTestResults[0] = 4;
+
+  if (enableAudioAnnouncements) {
+    mp3Player.setVolume(0);
+    int saveVoice = voice;
+    voice = 1;
+    delay(500);
+
+    isBusy = true;
+    addAudioToQueue(1,16);
+    while (isBusy) delay(5);
+    DfTestResults[5] = playDelay;
+    DfTestResults[0] = 5;
+    delay(500);
+
+    isBusy = true;
+    addAudioToQueue(7,250);
+    while (isBusy) delay(5);
+    DfTestResults[6] = playDelay;
+    DfTestResults[0] = 6;
+    delay(500);
+
+    isBusy = true;
+    addAudioToQueue(20,80);
+    while (isBusy) delay(5);
+    DfTestResults[7] = playDelay;
+    DfTestResults[0] = 7;
+    delay(500);
+
+    isBusy = true;
+    addAudioToQueue(32,15);
+    while (isBusy) delay(5);
+    DfTestResults[8] = playDelay;
+    DfTestResults[0] = 9;
+    delay(3500);
+
+    voice = saveVoice;
+    configDayNight();
+  } else {
+    DfTestResults[0] = 9;
+  }
+  testingDF = false;
+
+}
+
 // The Core 0 Background Task
 void fetchDeparturesTask(void *pvParameters) {
   while(true) {
@@ -3224,10 +3844,47 @@ void fetchDeparturesTask(void *pvParameters) {
   }
 }
 
+// The Core 0 Background Audio Player Task
+void AudioTask(void *pvParameters) {
+  AudioCommand cmd;
+  bool waitingToPlay = false;
+  unsigned long playRequestedTime;
+
+  for (;;) {
+    // DFBUSY_PIN is LOW when active playing
+    bool isPlaying = mp3Player.isPlaying();
+
+    // Clear waiting state once hardware acknowledges playback start or after timeout (if track does not exist on card)
+    if ((isPlaying && waitingToPlay) || (!isPlaying && waitingToPlay && millis()-playRequestedTime > 2000)) {
+      waitingToPlay = false;
+      playDelay = millis()-playRequestedTime;
+      isBusy = false;
+    }
+
+    if (!isPlaying && !waitingToPlay) {
+      // Block for up to 50ms waiting for a command (yields CPU to IDLE)
+      if (xQueueReceive(audioQueue, &cmd, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (cmd.delay > 0) {
+          vTaskDelay(pdMS_TO_TICKS(cmd.delay));
+        }
+        waitingToPlay = true;
+        mp3Player.playFolderFile(cmd.folderNumber, cmd.fileNumber);
+        playRequestedTime = millis();
+      }
+    } else {
+      // Yield CPU to IDLE task while track plays or hardware responds
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+}
+
 //
 // Setup code
 //
 void setup(void) {
+
+  Serial2.begin(9600,SERIAL_8N1,22,17);  // Audio comms to mp3Player
+
   // These are the default wsdl XML SOAP entry points. They can be overridden in the config.json file if necessary
   strlcpy(wsdlHost,"lite.realtime.nationalrail.co.uk",sizeof(wsdlHost));
   strlcpy(wsdlAPI,"/OpenLDBWS/wsdl.aspx?ver=2021-11-01",sizeof(wsdlAPI));
@@ -3241,7 +3898,7 @@ void setup(void) {
   String buildDate = String(__DATE__);
   String notice = "\x80 " + buildDate.substring(buildDate.length()-4) + " Gadec Software (github.com/gadec-uk)";
 
-  bool isFSMounted = LittleFS.begin(true);    // Start the File System, format if necessary
+  LittleFS.begin(true);                       // Start the File System, format if necessary
   strcpy(station.location,"");                // No default location
   strcpy(weatherMsg,"");                      // No weather message
   strcpy(nrToken,"");                         // No default National Rail token
@@ -3254,7 +3911,16 @@ void setup(void) {
   u8g2.drawXBM(81,0,gadeclogo_width,gadeclogo_height,gadeclogo_bits);
   centreText(notice.c_str(),48);
   u8g2.sendBuffer();
-  delay(5000);
+  delay(2800);
+  // Check for presence of audio hardware
+  DFStatus = mp3Player.reset(true);
+  if (DFStatus != 2) {
+    DFError = mp3Player.getLastResult();
+    enableAudioAnnouncements = false;
+  } else {
+    audioInitialised = true;
+  }
+  if (mp3Player.responseTimeMs < 1900) delay(1900 - mp3Player.responseTimeMs);
 
   u8g2.clearBuffer();
   drawStartupHeading();
@@ -3296,6 +3962,7 @@ void setup(void) {
   drawStartupHeading();                                           // Draw the startup heading
   char ipBuff[17];
   WiFi.localIP().toString().toCharArray(ipBuff,sizeof(ipBuff));   // Get the IP address of the ESP32
+  log_i("IP: %s",ipBuff);
   centreText(ipBuff,53);                                          // Display the IP address
   progressBar("Wi-Fi Connected",30);
   u8g2.sendBuffer();                                              // Send to OLED panel
@@ -3316,8 +3983,10 @@ void setup(void) {
   server.on("/brightness", HTTP_GET, [](AsyncWebServerRequest *request){handleBrightness(request);});
   server.on("/ota", HTTP_GET, [](AsyncWebServerRequest *request){handleOtaUpdate(request);});
   server.on("/control", HTTP_GET, [](AsyncWebServerRequest *request){handleControl(request);});
-  server.on("/success", HTTP_GET, [](AsyncWebServerRequest *request){request->send(200,contentTypeHtml,successPage);});
-
+  server.on("/success", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), successhtm, sizeof(successhtm),request);});
+  server.on("/vol", HTTP_GET, [](AsyncWebServerRequest *request){handleVolume(request);});
+  server.on("/dftest", HTTP_GET, [](AsyncWebServerRequest *request){handleDftest(request);});
+  server.on("/screen.bmp", HTTP_GET, [](AsyncWebServerRequest *request) { streamScreenBMP(u8g2, request); });
   //
   // Save settings returned by the Web GUI
   //
@@ -3415,7 +4084,7 @@ void setup(void) {
   //
   // Handle uploads to LittleFS
   //
-  server.on("/upload", HTTP_GET, [](AsyncWebServerRequest *request){request->send(200,contentTypeHtml,uploadPage);});
+  server.on("/upload", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), uploadhtm, sizeof(uploadhtm),request);});
   server.on("/upload", HTTP_POST, [](AsyncWebServerRequest *request) {
     request->redirect("/success");
   }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
@@ -3459,7 +4128,7 @@ void setup(void) {
   //
   // Handle manual firmware updates at /update
   //
-  server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request){request->send(200,contentTypeHtml,updatePage);});
+  server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), updatehtm, sizeof(updatehtm),request);});
   server.on("/update", HTTP_POST, [](AsyncWebServerRequest *request) {
     // Check if the Update library encountered any errors.
     bool shouldReboot = !Update.hasError();
@@ -3513,6 +4182,7 @@ void setup(void) {
     }
   }
   checkPostWebUpgrade();
+
   // First time configuration?
   if ((!railIsSet && !tubeIsSet && !busIsSet) || (!nrToken[0] && rdmDeparturesApiKey=="" && boardMode==MODE_RAIL)) {
     if (!apiKeys) showSetupKeysHelpScreen();
@@ -3536,7 +4206,7 @@ void setup(void) {
     do {
       ntpResult = getLocalTime(&timeinfo,2000);
       ntpAttempts++;
-      p+=5;
+      p+=2;
       progressBar("Setting the system clock...",p);
       if (p>80) p=45;
     } while ((!ntpResult) && (ntpAttempts<10));
@@ -3553,7 +4223,25 @@ void setup(void) {
   // Reload settings (clock has now been set)
   loadConfig();
 
+  if (enableAudioAnnouncements) {
+    // Create Inter-Core Queue, holds up to MAX_QUEUE_SIZE (60) play requests.
+    audioQueue = xQueueCreate(MAX_QUEUE_SIZE, sizeof(AudioCommand));
+
+    // Create background audio task on Core 0
+    xTaskCreatePinnedToCore(
+        AudioTask,       // Task function
+        "AudioTask",     // Task name
+        8192,            // Stack size in words
+        NULL,            // Parameters
+        2,               // Priority (Higher priority than background tasks)
+        NULL,            // Task handle
+        0                // Core ID: 0
+    );
+  }
+
   station.numServices=0;
+  currentServiceId[0] = '\0';
+
   if (rssEnabled && boardMode!=MODE_BUS) {
     progressBar("Loading RSS headlines feed",60);
     updateRssFeed();
@@ -3597,6 +4285,8 @@ void setup(void) {
       busdata.cleanFilter(locationFilter,locationCleanFilter,sizeof(locationFilter));
       startupProgressPercent=70;
   }
+
+  button.reset();
 }
 
 
@@ -3611,8 +4301,10 @@ void loop(void) {
     } else {
       switchToNextMode();
     }
-  } else if (button.wasLongTapped() && longPressClock) {
-    NSEclockIsActive = !NSEclockIsActive;
+  } else if (button.wasLongTapped()) {
+    actionTap(longPressAction);
+  } else if (button.wasDoubleTapped()) {
+    actionTap(doublePressAction);
   }
 
   if (millis()-lastTimeUpdate >= 100) {
@@ -3731,5 +4423,7 @@ void loop(void) {
     }
     nextSchedulerCheck = millis() + 10000;  // ten seconds
   }
+
+  if (testingDF) doDFPlayerTest();
 
 }

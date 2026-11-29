@@ -1,36 +1,40 @@
 # departures-board [![License Badge](https://img.shields.io/badge/BY--NC--SA%204.0%20License-grey?style=flat&logo=creativecommons&logoColor=white)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
-This is an ESP32 based Departures Board replicating those at many UK railway stations (using data provided by National Rail's public API), London Underground Arrivals boards (using data provided by TfL) and UK wide bus stops (using data provided by bustimes.org). This implementation uses a 3.12" OLED display panel with SSD1322 display controller onboard, plus an optional TTP223 touch sensor. STL files are also provided for 3D printing the custom desktop case. Pre-assembled departure boards are also available exclusively from our [store](https://store.gadec.co.uk).
-<img src="https://github.com/user-attachments/assets/81d6750f-3e02-48c8-a199-595bb0697681" style="display:block; margin:0 auto;"/>
+This is an ESP32 based Departures Board replicating those at many UK railway stations (using data provided by National Rail's public API), London Underground Arrivals boards (using data provided by TfL) and UK wide bus stops (using data provided by bustimes.org). This implementation uses a 3.12" OLED display panel with SSD1322 display controller onboard, plus optional TTP223 touch sensor and DFPlayer audio board for spoken station announcements. Two speech-packs are included (male and female) providing spoken announcements for all National Rail stations. STL files are also provided for 3D printing the custom desktop case.
 
-A larger LED Matrix version of this project, with audio station announcements, is also available [here](https://github.com/gadec-uk/matrix-departures-board).
+Pre-assembled departure boards are also available exclusively from our [store](https://store.gadec.co.uk).
+<img src="./assets/depboardv4.jpg" style="display:block; margin:0 auto;"/>
+
+A larger LED Matrix version of this project, also with audio station announcements, is available [here](https://github.com/gadec-uk/matrix-departures-board).
 
 A model railway (00 gauge) version of this project is also available [here](https://github.com/gadec-uk/tiny-departures-board).
 
 ## Features
 * All processing is done onboard by the ESP32 processor, no middleware servers
-* Support for touch sensor to switch modes / stations / wake from screensaver
+* Two speech-packs are included to provide station audio announcements for all 2600+ National Rail stations, plus common delay/cancellation reasons and safety & security announcements
+* Support for user configurable touch sensor to switch modes / stations / wake from screensaver / mute audio etc
 * Smooth animation matching the real departures and arrivals boards
 * Displays up to the next 9 departures with scheduled time, platform number, destination, calling stations and expected departure time
 * Optionally display the last reported location of a service
 * Optionally only show services calling at a selected railway station
 * Scheduler and Carousel modes to automatically switch between any combination of railway, tube and bus stops
 * Displays Network Rail service messages
-* Train information (operator, class, number of coaches etc.)
+* Train information (operator, number of coaches etc)
+* Displays coach formation diagrams, including coach numbers, seating class, toilet locations etc. (where provided by the train operating company)
 * Displays up to the next 9 arrivals with time to station (London Underground mode)
 * Optionally display the current location of the train (London Underground mode)
 * TfL station and network service messages (London Underground mode)
 * Optionally filter by tube line and direction
 * In Bus mode, displays up to the next 9 departures with service number, destination, vehicle registration and schedule/expected time
 * Optionally display RSS headline feeds with UK news, sports and rail news
-* RSS Feed Editor to add custom headline feeds
-* Fully-featured browser based configuration screens - choose any station on the UK network / London Tube & DLR network / UK Bus Stops
+* RSS Feed Editor to add your own custom headline feeds
+* Fully-featured browser based configuration screens - choose any station on the UK rail network / London Tube & DLR network / UK Bus Stops
 * Automatic firmware updates (optional)
 * Displays the weather at the selected location (optional)
 * Full-screen, Network SouthEast style station clock (optional)
 * STL files provided for custom 3D printed case
 
-![Image](https://github.com/user-attachments/assets/723f58f3-bd6f-44cf-a6cc-9dcaf394bd19)
+![Image](./assets/modes.jpg)
 
 ## Quick Start
 
@@ -40,22 +44,23 @@ A model railway (00 gauge) version of this project is also available [here](http
 2. A 3.12" 256x64 OLED Display Panel with SSD1322 display controller onboard. For example, from [AliExpress](https://www.aliexpress.com/item/1005003091450549.html).
 3. A 3D printed case using the [STL](https://github.com/gadec-uk/departures-board/tree/main/stl) files provided. If you don't have a 3D printer, you can use a 3D print service, local library or group.
 4. Optionally, a TTP223 touch sensor (for easily switching modes / stations). For example, from [AliExpress](https://www.aliexpress.com/item/1005007850732859.html). If fitted, the touch sensor should be glued to the inside of one of the walls of the top part of the case with the *sensor* side against the case.
-5. For National Rail, the board supports using either the Rail Delivery Group feeds (recommended) or the legacy OpenLDBWS feed. Both feeds are free of charge and provide identical information but the legacy OpenLDBWS feed may be discontinued in the future. To use the Rail Delivery Group feeds, you will need a [Live Departure Board 1.1](https://raildata.org.uk/dataProduct/P-d81d6eaf-8060-4467-a339-1c833e50cbbe/overview) consumer key and (optionally) a [Service Details 1.1](https://raildata.org.uk/dataProduct/P-4dec1247-d040-4290-80a4-639dfac54a92/overview) consumer key. Alternatively, if you prefer to use the legacy OpenLDBWS feed, you can register for a token [here](https://realtime.nationalrail.co.uk/OpenLDBWSRegistration).
-6. By default, weather data is sourced from Open-Meteo. If you prefer to use OpenWeather (which usually provides slightly more localised weather conditions) you will need an OpenWeather Map API token (these are also free, sign-up for a free developer account [here](https://home.openweathermap.org/users/sign_up)).
-7. Some intermediate soldering skills.
+5. Optionally, a DFPlayer Mini audio board, mini speaker and microSD card (for spoken station announcements). See the [Audio Announcements](#audio-announcements) section below for more details on the hardware required and setting up the speech-packs.
+6. For National Rail, the board supports using either the Rail Delivery Group feeds (recommended) or the legacy OpenLDBWS feed. Both feeds are free of charge and provide identical information but the legacy OpenLDBWS feed may be discontinued in the future and is no longer open for new registrations. To use the Rail Delivery Group feeds, you will need a [Live Departure Board 1.1](https://raildata.org.uk/dataProduct/P-d81d6eaf-8060-4467-a339-1c833e50cbbe/overview) consumer key and (optionally) a [Service Details 1.1](https://raildata.org.uk/dataProduct/P-4dec1247-d040-4290-80a4-639dfac54a92/overview) consumer key.
+7. By default, weather data is sourced from Open-Meteo. If you prefer to use OpenWeather (which usually provides slightly more localised weather conditions) you will need an OpenWeather Map API token (these are also free, sign-up for a free developer account [here](https://home.openweathermap.org/users/sign_up)).
+8. Some intermediate soldering skills.
 
 A step-by-step guide to obtaining the API keys is available [here](https://departures-board.github.io/Departures-Board-API-Keys-Guide.pdf).
 
-<img src="https://github.com/user-attachments/assets/5ae96896-62cc-4880-a3a8-79ac505e7605" style="display:block; margin:0 auto;">
+<img src="./assets/components.jpg" style="display:block; margin:0 auto;">
 
 ### Preparing the OLED display for 4-Wire SPI Mode
 
-<img src="https://github.com/user-attachments/assets/cd176b57-ced6-486b-9a0d-9eee150dc813" align="right">
+<img src="./assets/4wire.png" align="right">
 As supplied, the display is usually shipped with 8-bit 80XX mode enabled. This needs to be changed to 4-Wire SPI mode by removing one link and adding another (the image shows where to make these changes on the rear of the circuit board).
 
 ### Wiring Guide
 
-Solder the 4 SPI connections, plus power and ground. The wires **MUST** be soldered to the **BACK** of the ESP32 Mini board (the side without the components) to enable it to sit in place in the case. You can solder directly to the pins on the OLED screen or for the best fit (if you are a more experienced solderer) de-solder and remove the header pins and solder directly to the board. You cannot use Dupont connectors, they will not fit the custom case design.
+Solder the 4 SPI connections, plus power and ground. The wires **MUST** be soldered to the **BACK** of the ESP32 Mini board (the side without the components) to enable it to sit in place in the case. You can solder directly to the pins on the OLED screen or for the best fit (if you are a more experienced solderer) de-solder and remove the header pins and solder directly to the board. The OLED panels can also be sourced from suppliers without pins attached (on request). You cannot use Dupont connectors, they will not fit the custom case design.
 
 | OLED Pin | ESP32 Mini Pin |
 |:---------|:-------------:|
@@ -66,17 +71,76 @@ Solder the 4 SPI connections, plus power and ground. The wires **MUST** be solde
 | 14 D/C# | IO5 |
 | 16 CS# | IO26 |
 
-| TTP223 Pin | ESP32 Mini Pin |
-|:---------|:-------------:|
-| 1 GND | GND |
-| 2 I/O | IO34 |
-| 3 VCC | 3.3v |
+#### Optional Components
 
-<img src="https://github.com/user-attachments/assets/0ebc152c-36d9-4f73-8223-1f52e9198543" style="display:block; margin:0 auto;">
+If adding the optional touch sensor and/or audio components, connect as below. The case holds the DFPlayer board firmly by its pins, solder the connections to the top side of the DFPlayer board, not to the pin legs.
+
+<table>
+  <tr>
+    <td valign="top" width="50%">
+      <table>
+        <thead>
+          <tr>
+            <th align="left">TTP223 Pin</th>
+            <th align="center">ESP32 Mini Pin</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1 GND</td>
+            <td align="center">GND</td>
+          </tr>
+          <tr>
+            <td>2 I/O</td>
+            <td align="center">IO34</td>
+          </tr>
+          <tr>
+            <td>3 VCC</td>
+            <td align="center">3.3v</td>
+          </tr>
+        </tbody>
+      </table>
+    </td>
+    <td valign="top" width="50%">
+      <table>
+        <thead>
+          <tr>
+            <th align="center">DFPlayer Pin</th>
+            <th align="center">ESP32 Mini Pin</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td align="center">GND</td>
+            <td align="center">GND</td>
+          </tr>
+          <tr>
+            <td align="center">VCC</td>
+            <td align="center">VCC (5v)</td>
+          </tr>
+          <tr>
+            <td align="center">RX</td>
+            <td align="center">IO17</td>
+          </tr>
+          <tr>
+            <td align="center">TX</td>
+            <td align="center">IO22</td>
+          </tr>
+          <tr>
+            <td align="center">BUSY</td>
+            <td align="center">IO21</td>
+          </tr>
+        </tbody>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<img src="./assets/wiringv4.jpg" style="display:block; margin:0 auto;">
 
 ### Installing the firmware
 
-The project uses the Arduino framework and the ESP32 v3.3.9 core. If you want to build from source, you'll need [PlatformIO](https://platformio.org). The software is designed for, and makes use of, a dual-core ESP32 processor. If you attempt to target and compile for a single core ESP32 variant the experience will be suboptimal at best.
+The project uses the Arduino framework and the ESP32 v3.3.12 core. If you want to build from source, you'll need [PlatformIO](https://platformio.org). The software is designed for, and makes use of, a dual-core ESP32 processor. If you attempt to target and compile for a single core ESP32 variant the experience will be suboptimal at best.
 
 The easiest way to install the firmware for the first time is to use the online web based installer [here](https://departures-board.github.io). You will need to use Chrome, Edge or Firefox as your browser as Safari does not support Web Serial.
 
@@ -105,8 +169,9 @@ Subsequent updates can be carried out automatically over-the-air or you can manu
 
 ### First time configuration
 
-WiFiManager is used to setup the initial WiFi connection on first boot. The ESP32 will broadcast a temporary WiFi network named "Departures Board", connect to the network and follow the on-screen instructions. You can also watch a video walk-through of setup and configuration process below (this video shows an earlier version of the firmware, but the process is the same).
-[![Departures Board Setup Video](https://github.com/user-attachments/assets/176f0489-d846-42de-913f-eb838d9ab941)](https://youtu.be/PZVyE_SoLBU)
+WiFiManager is used to setup the initial WiFi connection on first boot. The ESP32 will broadcast a temporary WiFi network named "Departures Board", connect to the network and follow the on-screen instructions. You can also watch a video walk-through of the setup and configuration process below.
+
+[![Departures Board Setup Video](./assets/setupvideo.jpg)](https://youtu.be/XrnUMGF-dSo)
 
 Once the ESP32 has established an Internet connection, the next step is to enter your API keys (if you do not enter a National Rail token, the board will only operate in Tube and Bus modes). Finally, select a station location. Start typing the location name and valid choices will be displayed as you type.
 
@@ -142,9 +207,16 @@ At start-up, the ESP32's IP address is displayed. To change the station or to co
 - **Wait for Messages or RSS to complete** - waits for the current service message or RSS headline feed to finish scrolling before changing the primary service.
 - **Maximum rail services to show** - select the maximum number of rail services that the board will cycle through.
 - **Full screen clock if no train services** - displays the full screen, Network SouthEast style station clock if there are no scheduled services at the selected railway station.
+- **Enable audio announcements** - Enables station audio announcements in Rail mode. Audio hardware and microSD card with speech-pack files must be present for this option to appear.
+- **Day time audio volume** - Set the volume level for audio announcements during day time hours.
+- **Night time audio volume** - Set the volume level for audio announcements during night time hours.
+- **Announcer voice** - Select which station announcer you want to hear. Two speech-packs are provided: *"Andy"* and *"Ruth"*.
+- **Limit announcement rate** - sets the minimum time between spoken announcements.
+- **Enable "calling at" announcements** - The station announcements will include the full listing of calling stations for a service.
+- **Enable security announcements** - Occasional safety and security announcements will be made.
 - **Automatic firmware updates at startup** - automatically checks for AND installs the latest firmware from this repository when the system starts up.
 - **Daily check for firmware updates** - when enabled, the system will check for and install any updates just after midnight if the board is powered on.
-- **Schedule sleep mode (screensaver)** - if you're running the board 24/7, you can help prevent screen burn-in by enabling this option.
+- **Overnight sleep mode (screensaver)** - if you're running the board 24/7, you select a time period for the screen to be off (or a screensaver or full screen clock to be shown).
 - **Switch off display during sleep mode** - turns off the display completely during sleep mode, otherwise displays the date & time.
 - **Full screen clock during sleep mode** - displays the full screen station clock during sleep mode.
 #### Schedule tab ####
@@ -153,7 +225,7 @@ At start-up, the ESP32's IP address is displayed. To change the station or to co
 #### Advanced Tab ####
 - **Enable touch sensor** - a tap switches between configured modes (rail/tube/bus) or wakes from sleep. If the Scheduler or Carousel mode is active, a tap switch to the next location in the list. Obviously, do not enable this option if you have not installed a TTP223 touch sensor.
 - **Wake from sleep by touch for** - if the board is in screensaver mode and the touch sensor is enabled, a tap will wake the board and it will remain awake for the selected number of minutes (the countdown timer resets on each tap).
-- **Long press displays full screen clock** - a long tap switches to the full screen station clock. A short tap will revert to normal operation.
+- **Long tap action** - select what action to take for a long tap on the touch sensor.
 - **Flip the display 180°** - Rotates the display (the case design provides two different viewing angles depending on orientation).
 - **Set custom hostname for this board** - change the hostname from the default "DeparturesBoard", useful if you are running multiple boards.
 - **Custom (non-UK) time zone (only for clock)** - if you're not based in the UK you can set the clock to display in your local time zone (see [below](#custom-time-zones) for details).
@@ -168,8 +240,10 @@ A drop-down menu (top-right) adds the following options:
 - **Check for Updates** - manually checks for and optionally installs any updates to the firmware. Also displays the release notes of the latest firmware.
 - **Edit API Keys** - view/edit your National Rail, OpenWeather Map and Transport for London API keys.
 - **Edit RSS Feeds** - loads the RSS Feeds Editor where you can add/edit/delete custom headline feeds.
+- **Show Board Display** - displays a snapshot of the board, updated every ten seconds.
+- **Test Audio Player** - runs a short diagnostic test of the audio hardware with performance rating.
 - **Clear WiFi Settings** - deletes the stored WiFi credentials and restarts in WiFiManager mode (useful to change WiFi network).
-- **Restart System** - restarts the ESP32.
+- **Restart System** - restarts the board.
 
 #### Other Web GUI Endpoints
 
@@ -180,20 +254,82 @@ A few other urls have been implemented, primarily for debugging/developer use:
 - **/formatffs** - formats the filing system, erasing the configuration files (but not the WiFi credentials).
 - **/dir** - displays a (basic) directory listing of the file system with the ability to view/delete files.
 - **/upload** - upload a file to the file system.
-- **/control** - an endpoint for automation of sleep mode. Takes optional parameters *sleep* and *clock* - e.g. /control?sleep=1&clock=0 will force sleep mode and turn off the display completely. /control?sleep=0 will revert to normal operation. Always returns current state as json.
+- **/control** - an endpoint for automation. Takes optional parameters *sleep*, *clock* and *mute* - e.g. /control?sleep=1&clock=0 will force sleep mode and turn off the display completely. /control?sleep=0 will revert to normal operation. /control?mute=1 will mute audio and /control?mute=0 will unmute. Always returns current state as json.
 
 ### Bus Stop ATCO codes
 Every UK bus stop has a unique ATCO code number. To find the ATCO code of the stop you want to monitor, go to [bustimes.org/search](https://bustimes.org/search) and type a location in the search box. Select the location from the list of places shown and then select the particular stop you want from the list. The ATCO code is shown on the stop information page. After entering the code in the Departures Board setup screen, tap the **Verify** button and the location will be shown confirming your selection. You must use the **Verify** button *before* you can save changes. Up to ten of the most recently verified ATCO codes are saved and can be selected from a dropdown list for quick access. The bustimes map and search facility are also embedded in the Bus mode configuration screen from firmware B2.3 onwards.
 
-<img src="https://github.com/user-attachments/assets/8a41ec6d-5f15-4102-b3d5-c09260986319" style="display:block; margin:0 auto;">
+<img src="./assets/atcos.jpg" style="display:block; margin:0 auto;">
 
 ### Custom Time Zones
 To set a custom time zone for the departure board clock, you will need to enter the POSIX time zone string for your location. Some examples are `CST6CDT,M3.2.0/2,M11.1.0/2` for Canada (Central Time) and `AEST-10AEDT,M10.1.0,M4.1.0/3` for Australia (Eastern Time). The easiest way to find the correct syntax is to ask your favourite AI chat engine *"What is the POSIX time zone string for ..."*. Note that changing the time zone only affects the clock (and date) display. Service times are *always* shown in UK time.
 
+### Audio Announcements
+Spoken station announcements are now supported by the Departures Board firmware using a DFPlayer Mini audio board with speech-packs stored on a microSD card. The DFPlayer Mini is all-in-one solution combining microSD card reader, mono audio amplifier and audio decoder/controller, it is a low-cost, easy upgrade for existing builds with all sd card operations and audio decoding handled by the DFPlayer board. However, there are many different clones of the DFPlayer Mini and not all clones are equally good at handling the almost 6000 individual MP3 files contained in the speech-packs. Briefly - when the ESP32 requests a track is played, the DFPlayer scans the FAT directory on the microSD card from the very first entry until it finds the requested file. The first files added to the card sit at the top of the FAT directory and play almost immediately, but files added last sit at the bottom of the directory, the DFPlayer has to sequentially read through almost 6000 directory entries to find the requested file and this introduces a playback delay (it's important to understand that it is the order in which files are physically copied to the sd card, not the alphabetical filenames, that affects the playback delay).
+
+<table>
+  <tr>
+    <td valign="top" width="50%">
+
+In testing, a DFPlayer Mini with a **TD5580A** controller chip had the lowest latency and is the recommended version for the Departures Board. These modules are often labeled **V0.5.1 HW-247A**.
+
+Playback latency ratings of tested DFPlayer Mini clones:
+      <table style="border:none">
+        <thead>
+          <tr>
+            <th align="left">Module Markings</th>
+            <th align="left">Controller</th>
+            <th align="center">Performance</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>V0.5.1 HW247A</td>
+            <td>TD5580A</td>
+            <td align="center">Very Good</td>
+          </tr>
+          <tr>
+            <td>MP3-TF-16P</td>
+            <td>MH2024K</td>
+            <td align="center">Average</td>
+          </tr>
+          <tr>
+            <td>MP3-TF-16P V5.8.3</td>
+            <td>JL AB2xxxx</td>
+            <td align="center">Poor</td>
+          </tr>
+          <tr>
+            <td>DFPlayer Mini</td>
+            <td>YX5200-24SS</td>
+            <td align="center">Poor</td>
+          </tr>
+        </tbody>
+      </table>
+  </td>
+    <td valign="top" width="50%">
+      <img src="./assets/dfplayer.jpg" width="100%">
+    </td>
+  </tr>
+</table>
+
+DFPlayer Mini boards rated as *average* should perform acceptably with speech-pack *"Andy"* but will have some noticable latency with speech-pack *"Ruth"*. Boards rated as *poor* should be avoided. You can run a performance test using the *Test Audio Player* option on the drop-down menu in the web configuration.
+
+<img src="./assets/minispeaker.jpg" align="right" width="94" />You will also need a mini speaker, maximum size 30mm x 20mm (look for type **2030** or **3020** with 8ohm 2W or 4ohm 3W ratings) and a microSD card (maximum size 32Gb but much smaller cards are fine).
+
+Format the microSD card as FAT32 and copy the speech-packs folder to your local disk. To ensure files are physically copied to the microSD card in the correct order, the recommended method is to the use the provided [copytosd.py](./speech-packs/copytosd.py) python script. The script takes two parameters, the path to the folder containing the files (default is *sdcard*) and the destination path (microSD card drive letter) - for example, assuming the current directory is your local copy of the speech-packs folder and D: is the drive letter assigned to the microSD card (Windows):
+```
+python3 copytosd.py -s sdcard -d D:/
+```
+or if using Linux and */media/jr/CAE7-F8EC* is the mount point for the microSD card:
+```
+python3 copytosd.py -s sdcard -d /media/jr/CAE7-F8EC/
+```
+The two speech-packs provided were generated using [Chatterbox AI](https://chatterboxai.net/) with public domain voice samples from [LibriVox](https://librivox.org/).
+
 ### Donating
 
-<a href="https://buymeacoffee.com/gadec.uk"><img src="https://github.com/user-attachments/assets/e5960046-051a-45af-8730-e23d4725ab53" align="left" width="160" style="margin-right: 15px;" /></a>
+<a href="https://buymeacoffee.com/gadec.uk"><img src="./assets/bmac.png" align="left" width="160" style="margin-right: 15px;" /></a>
 This software is completely free for non-commercial use without obligation. If you would like to support me and encourage ongoing updates, you can [buy me a coffee!](https://buymeacoffee.com/gadec.uk)
 
 ### Licence
-This work is licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0**. To view a copy of this licence, visit [https://creativecommons.org/licenses/by-nc-sa/4.0/](https://creativecommons.org/licenses/by-nc-sa/4.0/). Note: the terms of the licence prohibit commercial use of this work, this includes *any* reselling of the work in kit or assembled form for commercial gain.
+This work is licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0**. To view a copy of this licence, visit [https://creativecommons.org/licenses/by-nc-sa/4.0/](https://creativecommons.org/licenses/by-nc-sa/4.0/). Note: the terms of the licence prohibit commercial use of this work, this includes *any* reselling of the work (or derivatives) in kit or assembled form for commercial gain.

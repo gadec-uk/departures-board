@@ -1,9 +1,10 @@
 /*
- * Departures Board (c) 2025-2026 Gadec Software
+ * Departures Board / Matrix Departures Board / Departures Board +
+ * (c) 2026 Gadec Software
  *
  * raildataXmlClient Library
  *
- * https://github.com/gadec-uk/departures-board
+ * https://github.com/gadec-uk
  *
  * This work is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
  * To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/4.0/
@@ -12,6 +13,8 @@
 #include <raildataXmlClient.h>
 #include <xmlListener.h>
 #include <WiFiClientSecure.h>
+#include <time.h>
+#include <cstring>
 
 raildataXmlClient::raildataXmlClient(rdiStation *station, stnMessages *messages, sharedBufferSpace *sharedBuffer) : xStation(station), xMessages(messages), js(sharedBuffer) {
     firstDataLoad=true;
@@ -46,7 +49,6 @@ int raildataXmlClient::init(const char *wsdlHost, const char *wsdlAPI)
     httpsClient.setInsecure();
     httpsClient.setTimeout(8000);
     httpsClient.setConnectionTimeout(8000);
-    httpsClient.setNoDelay(false);
 
     int retryCounter=0; //retry counter
     while((!httpsClient.connect(wsdlHost, 443)) && (retryCounter < 10)){
@@ -150,23 +152,57 @@ void raildataXmlClient::removeHtmlTags(char* input) {
 //
 // Function to replace occurrences of a word or phrase in a character array
 //
-void raildataXmlClient::replaceWord(char* input, const char* target, const char* replacement) {
-    // Find the first occurrence of the target word
+void raildataXmlClient::replaceWord(char* input, size_t inputSize, const char* target, const char* replacement) {
+    if (!input || !target || !replacement || inputSize == 0) {
+        return;
+    }
+
+    size_t targetLen = strlen(target);
+    if (targetLen == 0) {
+        return; // Prevents infinite loop on empty target
+    }
+
+    size_t replLen = strlen(replacement);
+    size_t inputLen = strlen(input);
+
+    // Count target occurrences to compute required memory
+    size_t matchCount = 0;
+    const char* countPos = strstr(input, target);
+    while (countPos) {
+        matchCount++;
+        countPos = strstr(countPos + targetLen, target);
+    }
+
+    if (matchCount == 0) {
+        return; // No work needed
+    }
+
+    // Calculate target string length after replacement
+    size_t requiredLen = inputLen;
+    if (replLen > targetLen) {
+        requiredLen += matchCount * (replLen - targetLen);
+    } else {
+        requiredLen -= matchCount * (targetLen - replLen);
+    }
+
+    // Verify final size + null terminator ('\0') fits within allocated memory
+    if (requiredLen + 1 > inputSize) {
+        return; // Would overflow: perform no changes
+    }
+
+    // Perform replacements safely in-place
     char* pos = strstr(input, target);
     while (pos) {
-        // Calculate the length of the target word
-        size_t targetLen = strlen(target);
-        // Calculate the length difference between target and replacement
-        int diff = strlen(replacement) - targetLen;
+        size_t tailLen = strlen(pos + targetLen);
 
-        // Shift the remaining characters to accommodate the replacement
-        memmove(pos + strlen(replacement), pos + targetLen, strlen(pos + targetLen) + 1);
+        // Shift remaining string including trailing '\0'
+        memmove(pos + replLen, pos + targetLen, tailLen + 1);
 
-        // Copy the replacement word into the position
-        memcpy(pos, replacement, strlen(replacement));
+        // Copy replacement into target position
+        memcpy(pos, replacement, replLen);
 
-        // Find the next occurrence of the target word
-        pos = strstr(pos + strlen(replacement), target);
+        // Advance search position past the replacement
+        pos = strstr(pos + replLen, target);
     }
 }
 
@@ -257,6 +293,117 @@ void raildataXmlClient::cleanFilter(const char* rawFilter, char* cleanedFilter, 
     return;
 }
 
+bool raildataXmlClient::getCrsCode(const char *callingList, const char *crsList, const char *viaSearchLocation, char *crs) {
+    if (!callingList || !crsList || !viaSearchLocation || !crs) {
+        if (crs) crs[0] = '\0';
+        return false;
+    }
+
+    char searchLocation[MAXLOCATIONSIZE];
+    strlcpy(searchLocation,viaSearchLocation,MAXLOCATIONSIZE);
+    replaceWord(searchLocation,MAXLOCATIONSIZE,"Jn.","Junction");
+
+    crs[0] = '\0'; // Default to empty string if not found
+
+    size_t searchLen = strlen(searchLocation);
+    int targetIndex = -1;
+    int currentIndex = 0;
+
+    // Find the index of searchLocation in callingList
+    const char *p = callingList;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == ',') p++;
+        if (*p == '\0') break;
+
+        const char *nameStart = p;
+
+        // Read until time bracket '(' or next comma
+        while (*p != '\0' && *p != '\x9A' && *p != '\x9B' && *p != ',') {
+            p++;
+        }
+        const char *nameEnd = p;
+
+        // Trim extracted station name
+        while (nameEnd > nameStart && *(nameEnd - 1) == ' ') {
+            nameEnd--;
+        }
+
+        size_t nameLen = nameEnd - nameStart;
+
+        // Check for exact match with searchLocation
+        if (nameLen == searchLen && strncmp(nameStart, searchLocation, nameLen) == 0) {
+            targetIndex = currentIndex;
+            break;
+        }
+
+        // Advance pointer past the current item (skip past bracketed time)
+        while (*p != '\0' && *p != ',') {
+            p++;
+        }
+        if (*p == ',') p++;
+
+        currentIndex++;
+    }
+
+    if (targetIndex < 0) return false; // Location not found
+
+    // Extract the corresponding CRS code at targetIndex
+    p = crsList;
+    currentIndex = 0;
+
+    while (*p != '\0') {
+        while (*p == ' ' || *p == ',') p++;
+        if (*p == '\0') break;
+
+        const char *codeStart = p;
+        while (*p != '\0' && *p != ',' && *p != ' ') {
+            p++;
+        }
+        const char *codeEnd = p;
+
+        if (currentIndex == targetIndex) {
+            size_t len = codeEnd - codeStart;
+            if (len > 0) {
+                strncpy(crs, codeStart, len);
+                crs[len] = '\0';
+            }
+            return true;
+        }
+
+        while (*p != '\0' && *p != ',') p++;
+        if (*p == ',') p++;
+
+        currentIndex++;
+    }
+
+    return false;
+}
+
+bool raildataXmlClient::split_location(const char* src, const char* joiner, char* left, char* right) {
+    if (!src || !joiner || !left || !right) return false;
+
+    // Find joiner substring
+    const char* pos = std::strstr(src, joiner);
+    if (!pos) return false;   // joiner not found
+
+    // Copy first location
+    size_t left_len = pos - src;
+    if (left_len >= MAXLOCATIONSIZE) left_len = MAXLOCATIONSIZE - 1;
+    std::memcpy(left, src, left_len);
+    left[left_len] = '\0';
+
+    // Copy right part (skip joiner)
+    const char* right_start = pos + std::strlen(joiner);
+    std::strncpy(right, right_start, MAXLOCATIONSIZE - 1);
+    right[MAXLOCATIONSIZE - 1] = '\0';
+
+    // Trim both sides
+    trimSpaces(left);
+    trimSpaces(right);
+
+    return true;
+}
+
 
 //
 // Fetches the Departure Board data from the SOAP API
@@ -274,36 +421,49 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
     addedStopLocation = false;
     numStoppingPoints = 0;
     endCAL = nullptr;
+    prevEndCAL = nullptr;
+    endCALcrs = nullptr;
     addCallingTimes = includeCallingTimes;
     strcpy(xStation->location,"");
 
     for (int i=0;i<MAXBOARDSERVICES;++i) {
-      strcpy(xStation->service[i].sTime,"");
-      strcpy(xStation->service[i].destination,"");
-      strcpy(xStation->service[i].via,"");
-      strcpy(xStation->service[i].origin,"");
-      strcpy(xStation->service[i].etd,"");
-      strcpy(xStation->service[i].platform,"");
-      strcpy(xStation->service[i].opco,"");
-      strcpy(xStation->service[i].calling,"");
-      strcpy(xStation->service[i].serviceMessage,"");
-      strcpy(xStation->service[i].serviceID,"");
-      xStation->service[i].trainLength=0;
-      xStation->service[i].classesAvailable=0;
-      xStation->service[i].serviceType=0;
-      xStation->service[i].isCancelled=false;
-      xStation->service[i].isDelayed=false;
+        strcpy(xStation->service[i].sTime,"");
+        strcpy(xStation->service[i].destination,"");
+        strcpy(xStation->service[i].destinationCrs,"");
+        strcpy(xStation->service[i].via,"");
+        strcpy(xStation->service[i].viaCrs,"");
+        strcpy(xStation->service[i].viaCrs2,"");
+        strcpy(xStation->service[i].origin,"");
+        strcpy(xStation->service[i].originCrs,"");
+        strcpy(xStation->service[i].etd,"");
+        strcpy(xStation->service[i].platform,"");
+        strcpy(xStation->service[i].opco,"");
+        strcpy(xStation->service[i].opcoId,"");
+        strcpy(xStation->service[i].calling,"");
+        strcpy(xStation->service[i].callingCrs,"");
+        strcpy(xStation->service[i].serviceMessage,"");
+        strcpy(xStation->service[i].serviceID,"");
+        xStation->service[i].trainLength=0;
+        xStation->service[i].classesAvailable=0;
+        xStation->service[i].serviceType=0;
+        xStation->service[i].isCancelled=false;
+        xStation->service[i].isDelayed=false;
+        for (int j=0;j<MAXCOACHESPERSERVICE;++j) {
+            strcpy(xStation->service[i].coach[j].number,"");
+            xStation->service[i].coach[j].data = 0;
+        }
     }
     for (int i=0;i<MAXBOARDMESSAGES;++i) strcpy(xMessages->messages[i],"");
     id=-1;
     coaches=0;
+    coachID=0;
     stcp[0] = '\0';
 
     WiFiClientSecure httpsClient;
     httpsClient.setInsecure();
     httpsClient.setTimeout(8000);
     httpsClient.setConnectionTimeout(8000);
-    httpsClient.setNoDelay(false);
+
     int retryCounter=0; //retry counter
     while((!httpsClient.connect(soapHost, 443)) && (retryCounter < 10)) {
         delay(100);
@@ -342,6 +502,7 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
             return UPD_TIMEOUT;     // No response within 8s
         }
     }
+
     unsigned long dataSendTimeout = millis() + 1000UL;
     while((httpsClient.available() || httpsClient.connected()) && (millis() < dataSendTimeout)) {
         String line = httpsClient.readStringUntil('\n');
@@ -397,9 +558,10 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
         }
         delay(5);
     }
+
     httpsClient.stop();
     if (millis() >= dataSendTimeout) {
-        sprintf(js->lastResultMessage,"Error: Timeout after %d bytes",dataReceived);
+        sprintf(js->lastResultMessage,"Error: Timeout after %d bytes [%d svcs]",dataReceived,xStation->numServices);
         return UPD_TIMEOUT;
     }
 
@@ -437,6 +599,7 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
             strcpy(xStation->service[i].sortTime,xStation->service[i].sTime);
         }
     }
+
     // Sort the services by actual departure time
     size_t arraySize = xStation->numServices;
     std::sort(xStation->service, xStation->service+arraySize,compareTimes);
@@ -470,6 +633,33 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
     if (!includeServiceMessages) xMessages->numMessages=0;
 
     sanitiseData();
+    // Check if there's a via destination and we need to find the crs (for speech)
+    if (xStation->service[0].via[0]) {
+        bool decodedVia = getCrsCode(xStation->service[0].calling,xStation->service[0].callingCrs,&xStation->service[0].via[4],xStation->service[0].viaCrs);
+        if (!decodedVia) {
+            // Didn't find a straight match, so look for a &
+            char leftLocation[MAXLOCATIONSIZE];
+            char rightLocation[MAXLOCATIONSIZE];
+            if (split_location(&xStation->service[0].via[4], "&", leftLocation, rightLocation)) {
+                // Try and get the CRS codes
+                decodedVia = getCrsCode(xStation->service[0].calling,xStation->service[0].callingCrs,leftLocation,xStation->service[0].viaCrs);
+                decodedVia = (decodedVia && getCrsCode(xStation->service[0].calling,xStation->service[0].callingCrs,rightLocation,xStation->service[0].viaCrs2));
+            }
+            // If still failed, try looking for and
+            if (!decodedVia) {
+                if (split_location(&xStation->service[0].via[4], "and", leftLocation, rightLocation)) {
+                    // Try and get the CRS codes
+                    decodedVia = getCrsCode(xStation->service[0].calling,xStation->service[0].callingCrs,leftLocation,xStation->service[0].viaCrs);
+                    decodedVia = (decodedVia && getCrsCode(xStation->service[0].calling,xStation->service[0].callingCrs,rightLocation,xStation->service[0].viaCrs2));
+                }
+            }
+        }
+        if (!decodedVia) {
+            xStation->service[0].viaCrs[0] = '\0';
+            xStation->service[0].viaCrs2[0] = '\0';
+        }
+    }
+
     bool noUpdate = true;
     bool secondaryChange = true;
     if (!firstDataLoad) {
@@ -530,7 +720,10 @@ void raildataXmlClient::loadDepartures(rdStation *station, stnMessages *messages
     for (int i=0;i<xStation->numServices;++i) {
         strcpy(station->service[i].sTime, xStation->service[i].sTime);
         strcpy(station->service[i].destination, xStation->service[i].destination);
+        strcpy(station->service[i].destinationCrs, xStation->service[i].destinationCrs);
         strcpy(station->service[i].via, xStation->service[i].via);
+        strcpy(station->service[i].viaCrs, xStation->service[i].viaCrs);
+        strcpy(station->service[i].viaCrs2, xStation->service[i].viaCrs2);
         strcpy(station->service[i].etd, xStation->service[i].etd);
         strcpy(station->service[i].platform, xStation->service[i].platform);
         station->service[i].isCancelled = xStation->service[i].isCancelled;
@@ -538,12 +731,21 @@ void raildataXmlClient::loadDepartures(rdStation *station, stnMessages *messages
         station->service[i].trainLength = xStation->service[i].trainLength;
         station->service[i].classesAvailable = xStation->service[i].classesAvailable;
         strcpy(station->service[i].opco, xStation->service[i].opco);
+        strcpy(station->service[i].opcoId, xStation->service[i].opcoId);
+        strcpy(station->service[i].serviceId, xStation->service[i].serviceID);
         station->service[i].serviceType = xStation->service[i].serviceType;
+        station->service[i].atPlatform = xStation->service[i].atPlatform;
     }
     if (xStation->numServices) {
         strcpy(station->calling,xStation->service[0].calling);
+        strcpy(station->callingCrs,xStation->service[0].callingCrs);
         strcpy(station->origin,xStation->service[0].origin);
+        strcpy(station->originCrs,xStation->service[0].originCrs);
         strcpy(station->serviceMessage,xStation->service[0].serviceMessage);
+        for (int i=0;i<MAXCOACHESPERSERVICE;++i) {
+            strcpy(station->coach[i].number,xStation->service[0].coach[i].number);
+            station->coach[i].data = xStation->service[0].coach[i].data;
+        }
     }
 }
 
@@ -561,7 +763,6 @@ int raildataXmlClient::getServiceDetails(const char *serviceID, const char *cust
     httpsClient.setInsecure();
     httpsClient.setTimeout(8000);
     httpsClient.setConnectionTimeout(8000);
-    httpsClient.setNoDelay(false);
 
     int retryCounter=0; //retry counter
     while((!httpsClient.connect(soapHost, 443)) && (retryCounter < 10)) {
@@ -666,6 +867,7 @@ int raildataXmlClient::getServiceDetails(const char *serviceID, const char *cust
     }
 
     if (serviceArrived) {
+        xStation->service[0].atPlatform = true;
         if (xStation->service[0].platform[0]) sprintf(xStation->service[1].calling,".  Currently at platform %s.",xStation->service[0].platform);
         else strcpy(xStation->service[1].calling,".  Currently at platform.");
         if ((strlen(xStation->service[0].calling) + strlen(xStation->service[1].calling)) < MAXCALLINGSIZE) {
@@ -674,10 +876,10 @@ int raildataXmlClient::getServiceDetails(const char *serviceID, const char *cust
     } else if (lastLocation.location[0] && lastLocation.actualTime[0] && lastLocation.scheduledTime[0]) {
         sprintf(xStation->service[1].calling,".  Last seen at %s",lastLocation.location);
         if (strcmp(lastLocation.actualTime,"On ti")==0) {
-            sprintf(xStation->service[1].calling + strlen(xStation->service[1].calling)," (%s), on time.",lastLocation.scheduledTime);
+            sprintf(xStation->service[1].calling + strlen(xStation->service[1].calling)," \x9A%s\x9C, on time.",lastLocation.scheduledTime);
         } else if (isdigit(lastLocation.actualTime[0]) && isdigit(lastLocation.scheduledTime[0])) {
             int offMins = timeDiff(lastLocation.scheduledTime,lastLocation.actualTime);
-            sprintf(xStation->service[1].calling + strlen(xStation->service[1].calling)," (%s), %d %s %s.",lastLocation.actualTime, abs(offMins), abs(offMins)==1?"min":"mins", offMins>0?"early":"late");
+            sprintf(xStation->service[1].calling + strlen(xStation->service[1].calling)," \x9B%s\x9C, %d %s %s.",lastLocation.actualTime, abs(offMins), abs(offMins)==1?"min":"mins", offMins>0?"early":"late");
         }
         if ((strlen(xStation->service[0].calling) + strlen(xStation->service[1].calling)) < MAXCALLINGSIZE) {
             strcat(xStation->service[0].calling, xStation->service[1].calling);
@@ -724,6 +926,7 @@ int raildataXmlClient::timeDiff(const char *scheduled, const char *actual) {
 
 void raildataXmlClient::sanitiseData() {
 
+
   int i=0;
   while (i<xStation->numServices) {
     // Remove any services that are missing destinations/std/etd
@@ -731,26 +934,25 @@ void raildataXmlClient::sanitiseData() {
     else i++;
   }
 
-  // Issue #5 - Ampersands in Station Location
   removeHtmlTags(xStation->location);
-  replaceWord(xStation->location,"&amp;","&");
+  replaceWord(xStation->location,MAXLOCATIONSIZE,"&amp;","&");
 
   for (int i=0;i<xStation->numServices;++i) {
     // first change any &lt; &gt;
     removeHtmlTags(xStation->service[i].destination);
-    replaceWord(xStation->service[i].destination,"&amp;","&");
+    replaceWord(xStation->service[i].destination,MAXLOCATIONSIZE,"&amp;","&");
     removeHtmlTags(xStation->service[i].via);
-    replaceWord(xStation->service[i].via,"&amp;","&");
+    replaceWord(xStation->service[i].via,MAXLOCATIONSIZE,"&amp;","&");
     if (i==0) {
         removeHtmlTags(xStation->service[i].calling);
-        replaceWord(xStation->service[i].calling,"&amp;","&");
+        replaceWord(xStation->service[i].calling,MAXCALLINGSIZE,"&amp;","&");
         removeHtmlTags(xStation->service[i].opco);
-        replaceWord(xStation->service[i].opco,"&amp;","&");
+        replaceWord(xStation->service[i].opco,MAXOPCOSIZE,"&amp;","&");
         removeHtmlTags(xStation->service[i].origin);
-        replaceWord(xStation->service[i].origin,"&amp;","&");
+        replaceWord(xStation->service[i].origin,MAXLOCATIONSIZE,"&amp;","&");
         removeHtmlTags(xStation->service[i].serviceMessage);
-        replaceWord(xStation->service[i].serviceMessage,"&amp;","&");
-        replaceWord(xStation->service[i].serviceMessage,"&quot;","\"");
+        replaceWord(xStation->service[i].serviceMessage,MAXMESSAGESIZE,"&amp;","&");
+        replaceWord(xStation->service[i].serviceMessage,MAXMESSAGESIZE,"&quot;","\"");
         fixFullStop(xStation->service[i].serviceMessage);
     }
   }
@@ -768,19 +970,18 @@ void raildataXmlClient::sanitiseData() {
         }
     }
     xMessages->messages[i][j] = '\0';
-    replaceWord(xMessages->messages[i],"&lt;","<");
-    replaceWord(xMessages->messages[i],"&gt;",">");
-    replaceWord(xMessages->messages[i],"<p>","");
-    replaceWord(xMessages->messages[i],"</p>"," ");
-    replaceWord(xMessages->messages[i],"<br>"," ");
-    replaceWord(xMessages->messages[i],"&amp;nbsp;"," "); // Darwin bug
-    replaceWord(xMessages->messages[i],"&amp;amp;","&"); // Darwin bug
-
-    replaceWord(xMessages->messages[i],"&nbsp;"," ");
-
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&lt;","<");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&gt;",">");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"<p>","");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"</p>"," ");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"<br>"," ");
     removeHtmlTags(xMessages->messages[i]);
-    replaceWord(xMessages->messages[i],"&amp;","&");
-    replaceWord(xMessages->messages[i],"&quot;","\"");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&amp;nbsp;"," "); // Darwin bug
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&amp;amp;","&"); // Darwin bug
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&nbsp;"," ");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&amp;","&");
+    replaceWord(xMessages->messages[i],MAXMESSAGESIZE,"&quot;","\"");
+
     // Remove unwanted text at the end of service messages...
     pruneFromPhrase(xMessages->messages[i],"More details ");
     pruneFromPhrase(xMessages->messages[i],"Latest information ");
@@ -799,12 +1000,12 @@ void raildataXmlClient::trimSpaces(char *text) {
     char *write = text;
     char *last_non_space = nullptr;
 
-    // 1. Skip leading whitespace
+    // Skip leading whitespace
     while (std::isspace(static_cast<unsigned char>(*read))) {
         read++;
     }
 
-    // 2. Shift characters to the left and track the last non-space character
+    // Shift characters to the left and track the last non-space character
     while (*read != '\0') {
         *write = *read;
         if (!std::isspace(static_cast<unsigned char>(*write))) {
@@ -814,7 +1015,7 @@ void raildataXmlClient::trimSpaces(char *text) {
         read++;
     }
 
-    // 3. Null-terminate the string
+    // Null-terminate the string
     if (last_non_space) {
         *(last_non_space + 1) = '\0';
     } else {
@@ -835,6 +1036,7 @@ void raildataXmlClient::startTag(const char *tag)
 
 void raildataXmlClient::endTag(const char *tag)
 {
+    if (tagLevel == 10 && tagName == "lt7:coach") coachID++;
     tagLevel--;
     tagName = parentTagName;
     parentTagName=grandParentTagName;
@@ -856,25 +1058,31 @@ void raildataXmlClient::value(const char *value)
 
         if (tagLevel == 11 && tagPath.endsWith("callingPoint/lt8:locationName")) {
             // Save the current position of the end of the calling list
+            prevEndCAL = endCAL;
             endCAL = xStation->service[id].calling + strlen(xStation->service[id].calling);
+            endCALcrs = xStation->service[id].callingCrs + strlen(xStation->service[id].callingCrs);
             catPos = 0;
             // Check if there's room to add another stopping point
             if ((strlen(xStation->service[id].calling) + strlen(value) + 13) < sizeof(xStation->service[0].calling)) {
                 // Add the calling point, add a comma prefix if this isn't the first one
-                if (xStation->service[id].calling[0]) strcat(xStation->service[id].calling,", ");
+                if (xStation->service[id].calling[0]) {
+                    strcat(xStation->service[id].calling,", ");
+                    strcat(xStation->service[id].callingCrs,",");
+                }
                 strcat(xStation->service[id].calling,value);
                 addedStopLocation = true;
                 numStoppingPoints++;
                 catPos = strlen(xStation->service[id].calling); // save position of time
             }
             return;
+        } else if (tagLevel == 11 && tagPath.endsWith("callingPoint/lt8:crs")) {
+            strcat(xStation->service[id].callingCrs,value);
+            return;
         } else if (tagLevel == 11 && tagPath.endsWith("callingPoint/lt8:st") && addedStopLocation) {
             strlcpy(stcp,value,sizeof(stcp));
             // check there's still room to add the scheduled time of the calling point and calling times are enabled
             if (addCallingTimes && stcp[0] && (strlen(xStation->service[id].calling) + strlen(stcp) + 4) < sizeof(xStation->service[0].calling)) {
-                strcat(xStation->service[id].calling," (");
-                strcat(xStation->service[id].calling,stcp);
-                strcat(xStation->service[id].calling,")");
+                sprintf(xStation->service[id].calling + strlen(xStation->service[id].calling)," \x9A%s\x9C",stcp);
             }
             return;
         } else if (tagLevel == 11 && tagPath.endsWith("callingPoint/lt8:et") && addedStopLocation) {
@@ -884,35 +1092,58 @@ void raildataXmlClient::value(const char *value)
                 if (addCallingTimes && catPos) xStation->service[id].calling[catPos] = '\0';
                 // check there's still room to add the eta time of the calling point and calling times are enabled
                 if (addCallingTimes && stcp[0] && (strlen(xStation->service[id].calling) + strlen(stcp) + 4) < sizeof(xStation->service[0].calling)) {
-                    strcat(xStation->service[id].calling," (");
-                    strcat(xStation->service[id].calling,stcp);
-                    strcat(xStation->service[id].calling,")");
+                    sprintf(xStation->service[id].calling + strlen(xStation->service[id].calling)," \x9B%s\x9C",stcp);
                 }
             }
             return;
         } else if (tagLevel == 11 && tagPath.endsWith("callingPoint/lt8:isCancelled") && addedStopLocation) {
             if (strcmp(value,"true")==0) {
-                *endCAL = '\0'; // remove this calling point, it's cancelled
+                // remove this calling point, it's cancelled
+                *endCAL = '\0';
+                endCAL = prevEndCAL;
+                *endCALcrs = '\0';
                 numStoppingPoints--;
             }
             addedStopLocation = false;
             return;
         } else if (tagLevel == 11 && tagName == "lt7:coachClass") {
-            if (strcmp(value,"First")==0) xStation->service[id].classesAvailable = xStation->service[id].classesAvailable | 1;
-            else if (strcmp(value,"Standard")==0) xStation->service[id].classesAvailable = xStation->service[id].classesAvailable | 2;
+            if (strcmp(value,"First")==0) {
+                xStation->service[id].classesAvailable = xStation->service[id].classesAvailable | 1;
+                if (coachID < MAXCOACHESPERSERVICE) xStation->service[id].coach[coachID].data = xStation->service[id].coach[coachID].data | 1;
+            } else if (strcmp(value,"Standard")==0) {
+                xStation->service[id].classesAvailable = xStation->service[id].classesAvailable | 2;
+                if (coachID < MAXCOACHESPERSERVICE) xStation->service[id].coach[coachID].data = xStation->service[id].coach[coachID].data | 2;
+            } else if (strcmp(value,"Mixed")==0) {
+                xStation->service[id].classesAvailable = xStation->service[id].classesAvailable | 3;
+                if (coachID < MAXCOACHESPERSERVICE) xStation->service[id].coach[coachID].data = xStation->service[id].coach[coachID].data | 3;
+            }
             coaches++;
             return;
+        } else if (tagLevel == 11 && tagName == "lt7:toilet") {
+            if (coachID < MAXCOACHESPERSERVICE) {
+                if (strcmp(value,"Accessible") == 0) xStation->service[id].coach[coachID].data = xStation->service[id].coach[coachID].data | 8;
+                else if (strcmp(value,"Standard") == 0) xStation->service[id].coach[coachID].data = xStation->service[id].coach[coachID].data | 4;
+            }
         } else if (tagLevel == 8 && tagName == "lt4:length") {
             xStation->service[id].trainLength = String(value).toInt();
             return;
         } else if (tagLevel == 8 && tagName == "lt4:operator") {
             strlcpy(xStation->service[id].opco,value,sizeof(xStation->service[0].opco));
             return;
+        } else if (tagLevel == 8 && tagName == "lt4:operatorCode") {
+            strlcpy(xStation->service[id].opcoId,value,sizeof(xStation->service[0].opcoId));
+            return;
+        } else if (tagLevel == 8 && tagName == "lt4:isCancelled") {
+            if (strcmp(value,"true")==0) xStation->service[id].isCancelled = true;
+            return;
         } else if (tagLevel == 8 && tagName == "lt4:serviceID") {
             strlcpy(xStation->service[id].serviceID,value,sizeof(xStation->service[0].serviceID));
             return;
         } else if (tagLevel == 10 && tagPath.startsWith("lt5:origin/lt4:location/lt4:loc")) {
             strlcpy(xStation->service[id].origin,value,sizeof(xStation->service[0].origin));
+            return;
+        } else if (tagLevel == 10 && tagPath.startsWith("lt5:origin/lt4:location/lt4:crs")) {
+            strlcpy(xStation->service[id].originCrs,value,sizeof(xStation->service[0].originCrs));
             return;
         } else if (tagLevel == 8 && tagName == "lt4:serviceType") {
             if (strcmp(value,"train")==0) xStation->service[id].serviceType = TRAIN;
@@ -925,23 +1156,33 @@ void raildataXmlClient::value(const char *value)
                 // We don't want this service, so clear it
                 strcpy(xStation->service[id].sTime,"");
                 strcpy(xStation->service[id].destination,"");
+                strcpy(xStation->service[id].destinationCrs,"");
                 strcpy(xStation->service[id].via,"");
+                strcpy(xStation->service[id].viaCrs,"");
+                strcpy(xStation->service[id].viaCrs2,"");
                 strcpy(xStation->service[id].origin,"");
+                strcpy(xStation->service[id].originCrs,"");
                 strcpy(xStation->service[id].etd,"");
                 strcpy(xStation->service[id].platform,"");
                 strcpy(xStation->service[id].opco,"");
+                strcpy(xStation->service[id].opcoId,"");
                 strcpy(xStation->service[id].calling,"");
+                strcpy(xStation->service[id].callingCrs,"");
                 strcpy(xStation->service[id].serviceMessage,"");
                 xStation->service[id].trainLength=0;
                 xStation->service[id].classesAvailable=0;
                 xStation->service[id].serviceType=0;
                 xStation->service[id].isCancelled=false;
                 xStation->service[id].isDelayed=false;
+                for (int i=0;i<MAXCOACHESPERSERVICE;++i) {
+                    strcpy(xStation->service[id].coach[i].number,"");
+                    xStation->service[id].coach[i].data = 0;
+                }
                 xStation->numServices--;
                 id--;
             } else {
                 // If there are multiple stopping points, insert the "and" prior to the final destination
-                if (numStoppingPoints>1 && endCAL != nullptr && id>=0 && strlen(xStation->service[id].calling) + 4 < sizeof(xStation->service[0].calling)) {
+                if (numStoppingPoints>1 && endCAL != nullptr && id>=0 && strlen(xStation->service[id].calling) + 5 < sizeof(xStation->service[0].calling)) {
                     size_t tailLen = strlen(endCAL + 2) + 1;
                     memmove(endCAL + 5, endCAL + 2, tailLen);
                     memcpy(endCAL, " and ", 5);
@@ -952,12 +1193,14 @@ void raildataXmlClient::value(const char *value)
             }
             keepRoute = false;  // reset for next route
             endCAL = nullptr;
+            endCALcrs = nullptr;
             stcp[0] = '\0';
             numStoppingPoints = 0;
             if (id>=0) {
                 if (xStation->service[id].trainLength == 0) xStation->service[id].trainLength = coaches;
             }
             coaches=0;
+            coachID=0;
             if (id < MAXBOARDSERVICES-1) {
                 id++;
                 xStation->numServices++;
@@ -969,6 +1212,9 @@ void raildataXmlClient::value(const char *value)
             return;
         } else if (tagLevel == 10 && tagPath.startsWith("lt5:destination/lt4:location/lt4:lo")) {
             strlcpy(xStation->service[id].destination,value,sizeof(xStation->service[0].destination));
+            return;
+        } else if (tagLevel == 10 && tagPath.startsWith("lt5:destination/lt4:location/lt4:crs")) {
+            strlcpy(xStation->service[id].destinationCrs,value,sizeof(xStation->service[0].destinationCrs));
             return;
         } else if (tagLevel == 10 && tagPath == "lt5:destination/lt4:location/lt4:via") {
             strlcpy(xStation->service[id].via,value,sizeof(xStation->service[0].via));
@@ -1032,5 +1278,12 @@ void raildataXmlClient::attribute(const char *attr)
                 soapURL = myURL.substring(10,myURL.length()-1);
             }
         }
+    } else if (fetchingDepartures && tagLevel==10 && tagName == "lt7:coach" && strncmp("number=",attr,7)==0 && coachID < MAXCOACHESPERSERVICE) {
+        int p=0;
+        for (int i=8;i<strlen(attr);++i) {
+            if (attr[i]=='\"' || p==sizeof(xStation->service[0].coach[0].number)-1) break;
+            xStation->service[id].coach[coachID].number[p++] = attr[i];
+        }
+        xStation->service[id].coach[coachID].number[p] = '\0';
     }
 }

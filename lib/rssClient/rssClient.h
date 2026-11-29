@@ -1,9 +1,10 @@
 /*
- * Departures Board (c) 2025-2026 Gadec Software
+ * Departures Board / Matrix Departures Board / Departures Board +
+ * (c) 2026 Gadec Software
  *
  * rssClient Library
  *
- * https://github.com/gadec-uk/departures-board
+ * https://github.com/gadec-uk
  *
  * This work is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
  * To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/4.0/
@@ -25,7 +26,7 @@ class rssClient: public xmlListener {
         sharedBufferSpace* js = nullptr;
 
         void trim(char* str);
-
+        void replaceMultiByte(char* str);
         virtual void startTag(const char *tagName);
         virtual void endTag(const char *tagName);
         virtual void parameter(const char *param);
