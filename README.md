@@ -171,7 +171,7 @@ Subsequent updates can be carried out automatically over-the-air or you can manu
 
 WiFiManager is used to setup the initial WiFi connection on first boot. The ESP32 will broadcast a temporary WiFi network named "Departures Board", connect to the network and follow the on-screen instructions. You can also watch a video walk-through of the setup and configuration process below.
 
-[![Departures Board Setup Video](./assets/setupvideo.jpg)](https://youtu.be/XrnUMGF-dSo)
+[![Departures Board Setup Video](./assets/setupvideo.jpg)](https://youtu.be/0q4fIEqPsvg)
 
 Once the ESP32 has established an Internet connection, the next step is to enter your API keys (if you do not enter a National Rail token, the board will only operate in Tube and Bus modes). Finally, select a station location. Start typing the location name and valid choices will be displayed as you type.
 
