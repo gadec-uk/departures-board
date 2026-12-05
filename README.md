@@ -316,7 +316,9 @@ DFPlayer Mini boards rated as *average* should perform acceptably with speech-pa
 
 <img src="./assets/minispeaker.jpg" align="right" width="94" />You will also need a mini speaker, maximum size 30mm x 20mm (look for type **2030** or **3020** with 8ohm 2W or 4ohm 3W ratings) and a microSD card (maximum size 32Gb but much smaller cards are fine).
 
-Format the microSD card as FAT32 and copy the speech-packs folder to your local disk. To ensure files are physically copied to the microSD card in the correct order, the recommended method is to the use the provided [copytosd.py](./speech-packs/copytosd.py) python script. The script takes two parameters, the path to the folder containing the files (default is *sdcard*) and the destination path (microSD card drive letter) - for example, assuming the current directory is your local copy of the speech-packs folder and D: is the drive letter assigned to the microSD card (Windows):
+Prepare the microSD card by formatting as FAT32. The easiest way to load the Speech-Pack files to the card is by using the online web based updater [here](https://departures-board.github.io/speech-packs/). You will need to use a Chromium based browser such as Google Chrome, Microsoft Edge or Opera as Firefox and Safari do not support local File System access.
+
+Alternatively, copy the speech-packs folder to your local disk. To ensure files are physically copied to the microSD card in the correct order, the recommended method is to the use the provided [copytosd.py](./speech-packs/copytosd.py) python script. The script takes two parameters, the path to the folder containing the files (default is *sdcard*) and the destination path (microSD card drive letter) - for example, assuming the current directory is your local copy of the speech-packs folder and D: is the drive letter assigned to the microSD card (Windows):
 ```
 python3 copytosd.py -s sdcard -d D:/
 ```
