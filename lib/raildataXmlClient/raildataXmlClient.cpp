@@ -448,6 +448,7 @@ int raildataXmlClient::fetchDepartures(rdStation *station, stnMessages *messages
         xStation->service[i].serviceType=0;
         xStation->service[i].isCancelled=false;
         xStation->service[i].isDelayed=false;
+        xStation->service[i].atPlatform=false;
         for (int j=0;j<MAXCOACHESPERSERVICE;++j) {
             strcpy(xStation->service[i].coach[j].number,"");
             xStation->service[i].coach[j].data = 0;

@@ -1,12 +1,83 @@
-<script src='https://ajax.googleapis.com/ajax/libs/jquery/3.2.1/jquery.min.js'></script>
+<!DOCTYPE html>
 <html>
-<head><title>Departures Board</title></head>
-<body style="font-family:Helvetica,Arial,sans-serif">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="user-scalable=no, initial-scale=1, maximum-scale=1, minimum-scale=1, width=device-width">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <title>Departures Board</title>
+  <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.2.1/jquery.min.js"></script>
+  <style>
+    body { font-family: Helvetica, Arial, sans-serif; background: #f4f6f8; color: #222; margin: 0; padding: 32px 16px; }
+    .card { max-width: 420px; margin: 0 auto; background: #fff; border: 1px solid #dde2e7; border-radius: 8px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+    h2 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0 0 18px; color: #555; font-size: 14px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="file"] { flex: 1; font-size: 13px; }
+    input[type="submit"] { background: #1a73e8; color: #fff; border: 0; border-radius: 5px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+    input[type="submit"]:disabled { background: #9abcf0; cursor: not-allowed; }
+    .bar-wrap { height: 8px; background: #e9ecef; border-radius: 999px; overflow: hidden; margin-top: 18px; }
+    .bar { height: 100%; width: 0%; background: #1a73e8; transition: width .15s ease; }
+    #prg { margin-top: 8px; font-size: 13px; color: #555; }
+    #status { margin-top: 10px; font-size: 14px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="card">
     <h2>Departures Board Manual Update</h2>
     <p>Upload a <b>firmware.bin</b> file.</p>
-    <form method='POST' action='#' enctype='multipart/form-data' id='upload_form'><input type='file'
-            name='update'><input type='submit' value='Update'></form>
-    <div id='prg'>progress: 0%</div>
-    <script>$('form').submit(function (e) { e.preventDefault(); var form = $('#upload_form')[0]; var data = new FormData(form); $.ajax({ url: '/update', type: 'POST', data: data, contentType: false, processData: false, xhr: function () { var xhr = new window.XMLHttpRequest(); xhr.upload.addEventListener('progress', function (evt) { if (evt.lengthComputable) { var per = evt.loaded / evt.total; $('#prg').html('Progress: ' + Math.round(per * 100) + '%'); } }, false); return xhr; }, success: function (d, s) { console.log('success!') }, error: function (a, b, c) { } }); });</script>
+    <form method="POST" action="#" enctype="multipart/form-data" id="upload_form">
+      <div class="row">
+        <input type="file" name="update" accept=".bin">
+        <input type="submit" value="Update">
+      </div>
+    </form>
+    <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+    <div id="prg">Progress: 0%</div>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    $('#upload_form').submit(function (e) {
+      e.preventDefault();
+      var data = new FormData(this);
+      var $btn = $(this).find('input[type="submit"]');
+
+      $('#bar').css('width', '0%');
+      $('#prg').text('Progress: 0%');
+      $('#status').css('color', '#333').text('Uploading...');
+      $btn.prop('disabled', true);
+
+      $.ajax({
+        url: '/update',
+        type: 'POST',
+        data: data,
+        contentType: false,
+        processData: false,
+        xhr: function () {
+          var xhr = new window.XMLHttpRequest();
+          xhr.upload.addEventListener('progress', function (evt) {
+            if (evt.lengthComputable) {
+              var pct = Math.round((evt.loaded / evt.total) * 100);
+              $('#bar').css('width', pct + '%');
+              $('#prg').text('Progress: ' + pct + '%');
+            }
+          }, false);
+          return xhr;
+        },
+        success: function () {
+          $('#status').css('color', '#188038').text('Update complete. Rebooting...');
+          $btn.prop('disabled', false);
+        },
+        error: function (jqXHR, textStatus, errorThrown) {
+          var msg = jqXHR.responseText || errorThrown || textStatus || 'Upload failed';
+          $('#status').css('color', '#c5221f').text('Error: ' + msg);
+          $btn.prop('disabled', false);
+        }
+      });
+    });
+  </script>
 </body>
 </html>

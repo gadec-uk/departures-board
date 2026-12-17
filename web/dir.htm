@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="user-scalable=no, initial-scale=1, maximum-scale=1, minimum-scale=1, width=device-width">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <title>Departures Board</title>
+  <style>
+    body { font-family: Helvetica, Arial, sans-serif; background: #f4f6f8; color: #222; margin: 0; padding: 32px 16px; }
+    .card { max-width: 540px; margin: 0 auto; background: #fff; border: 1px solid #dde2e7; border-radius: 8px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+    h2 { margin: 0 0 6px; font-size: 20px; }
+    .sub { margin: 0 0 16px; color: #555; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eef1f4; }
+    th { color: #555; font-size: 12px; text-transform: uppercase; }
+    .size { color: #555; white-space: nowrap; }
+    .act { text-align: right; white-space: nowrap; }
+    a.file-link, .link-btn { color: #1a73e8; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: none; }
+    a.file-link:hover, .link-btn:hover { text-decoration: underline; }
+    .del-btn { background: #fce8e6; color: #c5221f; border: 0; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+    .del-btn:hover { background: #fad2cf; }
+    .footer { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #555; flex-wrap: wrap; gap: 8px; }
+    #status { margin-top: 10px; font-size: 13px; font-weight: bold; }
+
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: #fff; border-radius: 8px; max-width: 680px; width: 100%; max-height: 85vh; display: flex; flex-direction: column; box-shadow: 0 8px 24px rgba(0,0,0,.2); overflow: hidden; }
+    .modal-hdr { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #eef1f4; font-weight: bold; }
+    .close-btn { background: #eef1f4; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+    .modal-body { padding: 16px 18px; overflow: auto; font-size: 13px; }
+    pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: #f8f9fa; padding: 12px; border-radius: 6px; border: 1px solid #e5e8eb; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Departures Board File System</h2>
+    <p class="sub" id="fs-info">Loading...</p>
+    <table>
+      <thead>
+        <tr><th>File</th><th>Size</th><th></th></tr>
+      </thead>
+      <tbody id="files"></tbody>
+    </table>
+    <div id="status"></div>
+    <div class="footer">
+      <a class="file-link" href="/upload">Upload a file</a>
+      <button class="link-btn" id="refresh" type="button">Refresh</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="preview-modal" aria-hidden="true">
+    <div class="modal">
+      <div class="modal-hdr">
+        <span id="preview-title">File Preview</span>
+        <button class="close-btn" id="close-preview" type="button">Close</button>
+      </div>
+      <div class="modal-body" id="preview-body"></div>
+    </div>
+  </div>
+
+  <script>
+    var MAX_PREVIEW_BYTES = 131072; // 128 KB safety cap for modal text preview
+
+    function setStatus(msg, isErr) {
+      var el = document.getElementById('status');
+      el.style.color = isErr ? '#c5221f' : '#188038';
+      el.textContent = msg;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    }
+
+    function isLikelyText(name) {
+      return /\.(json|txt|log|csv|xml|html|htm|css|js|cfg|conf|ini|md)$/i.test(name);
+    }
+
+    function openModal(title, contentHtml) {
+      document.getElementById('preview-title').textContent = title;
+      document.getElementById('preview-body').innerHTML = contentHtml;
+      document.getElementById('preview-modal').classList.add('open');
+    }
+
+    function closeModal() {
+      document.getElementById('preview-modal').classList.remove('open');
+      document.getElementById('preview-body').innerHTML = '';
+    }
+
+    function previewFile(name, path, size) {
+      if (!isLikelyText(name)) {
+        openModal(name,
+          '<p>Binary or non-text file (' + size + ' bytes).</p>' +
+          '<p><a class="file-link" href="' + encodeURI(path) + '" target="_blank">Open or download directly</a></p>');
+        return;
+      }
+
+      if (size > MAX_PREVIEW_BYTES) {
+        openModal(name,
+          '<p>File is ' + size + ' bytes (larger than ' + MAX_PREVIEW_BYTES + ' byte preview limit).</p>' +
+          '<p><a class="file-link" href="' + encodeURI(path) + '" target="_blank">Open raw file in new tab</a></p>');
+        return;
+      }
+
+      openModal(name, '<p>Loading...</p>');
+
+      fetch(encodeURI(path), { cache: 'no-store' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        })
+        .then(function (text) {
+          var formatted = text;
+          if (/\.json$/i.test(name)) {
+            try {
+              formatted = JSON.stringify(JSON.parse(text), null, 2);
+            } catch (_) {
+              // Keep raw text if invalid JSON
+            }
+          }
+          document.getElementById('preview-body').innerHTML =
+            '<pre>' + escapeHtml(formatted) + '</pre>' +
+            '<p style="margin-top:10px;"><a class="file-link" href="' + encodeURI(path) + '" target="_blank">Open raw file</a></p>';
+        })
+        .catch(function (err) {
+          document.getElementById('preview-body').innerHTML =
+            '<p style="color:#c5221f;">Failed to load file: ' + escapeHtml(err.message) + '</p>';
+        });
+    }
+
+    function loadDir() {
+      setStatus('', false);
+      fetch('/ls', { cache: 'no-store' })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          if (!res.ok) throw new Error(res.d.error || 'Failed to load directory');
+          document.getElementById('fs-info').textContent =
+            'Total: ' + res.d.totalBytes + ' bytes, Used: ' + res.d.usedBytes + ' bytes';
+
+          var tbody = document.getElementById('files');
+          tbody.innerHTML = '';
+          if (!res.d.files || res.d.files.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="3" style="color:#666;">No files</td></tr>';
+            return;
+          }
+
+          res.d.files.forEach(function (f) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td><button class="link-btn preview-btn" type="button" data-name="' + escapeHtml(f.name) +
+                '" data-path="' + escapeHtml(f.path) + '" data-size="' + f.size + '">' +
+                escapeHtml(f.name) + '</button></td>' +
+              '<td class="size">' + f.size + ' B</td>' +
+              '<td class="act"><button class="del-btn" type="button" data-path="' + escapeHtml(f.path) + '">Delete</button></td>';
+            tbody.appendChild(tr);
+          });
+        })
+        .catch(function (err) {
+          setStatus('Error: ' + err.message, true);
+        });
+    }
+
+    document.getElementById('files').addEventListener('click', function (e) {
+      var prevBtn = e.target.closest('.preview-btn');
+      if (prevBtn) {
+        previewFile(
+          prevBtn.getAttribute('data-name'),
+          prevBtn.getAttribute('data-path'),
+          Number(prevBtn.getAttribute('data-size'))
+        );
+        return;
+      }
+
+      var delBtn = e.target.closest('.del-btn');
+      if (!delBtn) return;
+      var path = delBtn.getAttribute('data-path');
+      if (!confirm('Delete ' + path + '?')) return;
+
+      fetch('/del?f=' + encodeURIComponent(path), { method: 'GET', cache: 'no-store' })
+        .then(function (r) {
+          return r.text().then(function (txt) {
+            var d = null;
+            try {
+              d = txt ? JSON.parse(txt) : {};
+            } catch (_) {
+              throw new Error(txt || ('HTTP ' + r.status));
+            }
+            if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+            return d;
+          });
+        })
+        .then(function () {
+          loadDir();
+          setStatus('Deleted ' + path, false);
+        })
+        .catch(function (err) {
+          setStatus('Error: ' + err.message, true);
+        });
+    });
+
+    document.getElementById('close-preview').addEventListener('click', closeModal);
+    document.getElementById('preview-modal').addEventListener('click', function (e) {
+      if (e.target === this) closeModal();
+    });
+    document.getElementById('refresh').addEventListener('click', loadDir);
+
+    loadDir();
+  </script>
+</body>
+</html>

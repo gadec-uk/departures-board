@@ -1,9 +1,11 @@
 /*
- * Departures Board (c) 2025-2026 Gadec Software
+ * Departures Board / Matrix Departures Board / Departures Board +
+ *
+ * (c) 2025-2026 Gadec Software
  *
  * bustimes.org Client Library
  *
- * https://github.com/gadec-uk/departures-board
+ * https://github.com/gadec-uk/
  *
  * This work is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
  * To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/4.0/
@@ -17,16 +19,24 @@
 busDataClient::busDataClient(busTubeStation *station, sharedBufferSpace *sharedBuffer) : xBusStop(station), js(sharedBuffer) {}
 
 //
-// Strip HTML tag from string
+// Strip HTML tags from string
 //
 String busDataClient::stripTag(String html) {
     String result = "";
-    int start = html.indexOf(">");
-    int end = html.indexOf("</");
-    if (start!=1 && end!=1 && end>start) {
-        result = html.substring(start+1,end);
-        result.trim();
+    bool inTag = false;
+
+    for (unsigned int i = 0; i < html.length(); i++) {
+        char c = html.charAt(i);
+        if (c == '<') {
+            inTag = true;
+        } else if (c == '>') {
+            inTag = false;
+        } else if (!inTag) {
+            result += c;
+        }
     }
+
+    result.trim();
     return result;
 }
 

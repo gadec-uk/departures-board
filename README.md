@@ -201,8 +201,10 @@ At start-up, the ESP32's IP address is displayed. To change the station or to co
 - **Show service location** - displays the current location of the next tube train that is due to arrive (Tube mode).
 - **Show platform numbers if available** - deselecting this option will hide platform numbers (National Rail).
 - **Show service ordinal numbers** - displays "2nd","3rd","4th" etc. next to the service times (National Rail).
+- **Show train formation diagrams** - displays coach formation (where provided by the train operating company)
 - **Show service last seen location** - adds the last reported location and time of a service to the Calling at list (National Rail).
 - **Include arrival times in Calling at list** - shows the estimated arrival times for each calling stop (National Rail).
+- **Use taller font for primary rail service** - disabling this option will change the primary service line to display in the same format secondary services.
 - **Wait for Calling at list to complete** - waits for the Calling at list to finish scrolling before changing the primary service.
 - **Wait for Messages or RSS to complete** - waits for the current service message or RSS headline feed to finish scrolling before changing the primary service.
 - **Maximum rail services to show** - select the maximum number of rail services that the board will cycle through.
@@ -226,6 +228,7 @@ At start-up, the ESP32's IP address is displayed. To change the station or to co
 - **Enable touch sensor** - a tap switches between configured modes (rail/tube/bus) or wakes from sleep. If the Scheduler or Carousel mode is active, a tap switch to the next location in the list. Obviously, do not enable this option if you have not installed a TTP223 touch sensor.
 - **Wake from sleep by touch for** - if the board is in screensaver mode and the touch sensor is enabled, a tap will wake the board and it will remain awake for the selected number of minutes (the countdown timer resets on each tap).
 - **Long tap action** - select what action to take for a long tap on the touch sensor.
+- **Password protect web configuration** - when enabled, enter a username/password combination that will be required to make configuration changes in the web interface. **NOTE:** If you forget your username/password, the only way to recover is to factory reset your board (at the /factoryreset endpoint) or erase and reflash using the [web based installer](https://departures-board.github.io).
 - **Flip the display 180°** - Rotates the display (the case design provides two different viewing angles depending on orientation).
 - **Set custom hostname for this board** - change the hostname from the default "DeparturesBoard", useful if you are running multiple boards.
 - **Custom (non-UK) time zone (only for clock)** - if you're not based in the UK you can set the clock to display in your local time zone (see [below](#custom-time-zones) for details).
@@ -240,7 +243,7 @@ A drop-down menu (top-right) adds the following options:
 - **Check for Updates** - manually checks for and optionally installs any updates to the firmware. Also displays the release notes of the latest firmware.
 - **Edit API Keys** - view/edit your National Rail, OpenWeather Map and Transport for London API keys.
 - **Edit RSS Feeds** - loads the RSS Feeds Editor where you can add/edit/delete custom headline feeds.
-- **Show Board Display** - displays a snapshot of the board, updated every ten seconds.
+- **Show Board Display** - displays a snapshot of the board, updated every five seconds.
 - **Test Audio Player** - runs a short diagnostic test of the audio hardware with performance rating.
 - **Clear WiFi Settings** - deletes the stored WiFi credentials and restarts in WiFiManager mode (useful to change WiFi network).
 - **Restart System** - restarts the board.
@@ -249,12 +252,12 @@ A drop-down menu (top-right) adds the following options:
 
 A few other urls have been implemented, primarily for debugging/developer use:
 - **/factoryreset** - deletes all configuration information, api keys and WiFi credentials. The entire setup process will need to be repeated.
-- **/update** - for manual firmware updates. Download the latest binary from the [releases](https://github.com/gadec-uk/departures-board/releases). Only the **firmware.bin** file should be uploaded via */update*. The other .bin files are not used for upgrades. This method is *not* recommended for normal use.
+- **/update** - for manual firmware updates. Download the latest binary from the [releases](https://github.com/gadec-uk/departures-board/releases). Only the **firmware.bin** file should be uploaded via */update*. The other .bin files are not used for upgrades. This method is *not* recommended for normal use and is *only* available when a password protection is enabled.
 - **/info** - displays some basic information about the current running state.
 - **/formatffs** - formats the filing system, erasing the configuration files (but not the WiFi credentials).
-- **/dir** - displays a (basic) directory listing of the file system with the ability to view/delete files.
+- **/dir** - displays a directory listing of the file system with the ability to view/delete files.
 - **/upload** - upload a file to the file system.
-- **/control** - an endpoint for automation. Takes optional parameters *sleep*, *clock* and *mute* - e.g. /control?sleep=1&clock=0 will force sleep mode and turn off the display completely. /control?sleep=0 will revert to normal operation. /control?mute=1 will mute audio and /control?mute=0 will unmute. Always returns current state as json.
+- **/control** - an endpoint for automation. Takes optional parameters *sleep*, *clock* and *mute* - e.g. /control?sleep=1&clock=0 will force sleep mode and turn off the display completely. /control?sleep=0 will revert to normal operation. /control?mute=1 will mute audio and /control?mute=0 will unmute. Always returns current state as json. This endpoint does not require authentication, even if password protection is enabled.
 
 ### Bus Stop ATCO codes
 Every UK bus stop has a unique ATCO code number. To find the ATCO code of the stop you want to monitor, go to [bustimes.org/search](https://bustimes.org/search) and type a location in the search box. Select the location from the list of places shown and then select the particular stop you want from the list. The ATCO code is shown on the stop information page. After entering the code in the Departures Board setup screen, tap the **Verify** button and the location will be shown confirming your selection. You must use the **Verify** button *before* you can save changes. Up to ten of the most recently verified ATCO codes are saved and can be selected from a dropdown list for quick access. The bustimes map and search facility are also embedded in the Bus mode configuration screen from firmware B2.3 onwards.

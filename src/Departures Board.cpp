@@ -64,9 +64,9 @@
 #include <webgui/keys.h>
 #include <webgui/editrss.h>
 #include <webgui/rss.h>
+#include <webgui/dir.h>
 #include <webgui/upload.h>
 #include <webgui/update.h>
-#include <webgui/success.h>
 #include <gfx/xbmgfx.h>
 #include <cstring>
 #include <cctype>
@@ -271,6 +271,7 @@ static bool flipScreen = false;            // Rotate screen 180deg
 static String timezone = "";               // custom (non UK) timezone for the clock
 static bool hidePlatform = false;          // Hide platform numbers on Rail board?
 static bool hideOrdinals = false;          // Hide service ordinals (2nd, 3rd, 4th etc.)
+static bool useTallFont = true;            // Use the tall font for the primary service line (Rail)
 static bool showLastSeen = false;          // Include last reported arrival after the calling at list
 static bool showCallingTimes = true;       // Add scheduled/expected times to calling at list
 static bool showFullCalling = true;        // Wait for the "Calling at" list to finish scrolling before changing the primary service
@@ -310,6 +311,9 @@ static int currentScheduleSlot = 0;
 static unsigned long nextSchedulerCheck = 0;
 static char hostname[33];                  // Network hostname (mDNS)
 static char myUrl[24];                     // Stores the board's own url
+static bool usePassword = false;           // Password protect the web config?
+static char loginName[17];                 // Web inteface username
+static char loginPass[17];                 // Web interface password
 static char currentServiceId[MAXSERVICEIDSIZE] = ""; // Stores the service ID of the currently announced service
 
 // WiFi Manager status
@@ -437,9 +441,14 @@ fetchModes fetchMode = FETCH_BOARD;
 /*
  * Audio Helpers
 */
-bool find_station_by_crs(const char *crs_code, SearchResult *result) {
+bool find_station_by_crs(const char *icrs_code, SearchResult *result) {
 
-  if (!crs_code || strlen(crs_code) < 3 || !result) return false;
+  if (!icrs_code || strlen(icrs_code) < 3 || !result) return false;
+
+  char crs_code[4];
+  // Check for special code conversions
+  if (strcmp(icrs_code,"XCB")==0) strcpy(crs_code,"ABA"); // Aberdare Platform 2
+  else strcpy(crs_code,icrs_code);
 
   // Determine 0-based letter index ('A' -> 0, 'B' -> 1, ..., 'Z' -> 25)
   char first_char = toupper((unsigned char)crs_code[0]);
@@ -1247,6 +1256,13 @@ void updateMyUrl() {
   snprintf(myUrl,sizeof(myUrl),"http://%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);
 }
 
+bool ensureAuthenticated(AsyncWebServerRequest* request) {
+  if (!usePassword) return true;
+  if (request->authenticate(loginName, loginPass)) return true;
+  request->requestAuthentication();
+  return false;
+}
+
 void streamScreenBMP(U8G2 &u8g2, AsyncWebServerRequest *request) {
   const uint8_t *buf = u8g2.getBufferPtr();
   if (!buf) {
@@ -1516,6 +1532,7 @@ void loadConfig(bool coldBoot = false, boardModes requestedMode = MODE_LOADCONFI
         if (settings["limitTalk"].is<int>())          limitTalk = settings["limitTalk"].as<int>() * 1000;
         if (settings["showDate"].is<bool>())          dateEnabled = settings["showDate"];
         if (settings["showBus"].is<bool>())           enableBus = settings["showBus"];
+        if (settings["tallFont"].is<bool>())          useTallFont = settings["tallFont"];
         if (settings["showFullCalling"].is<bool>())   showFullCalling = settings["showFullCalling"];
         if (settings["showFullMsgs"].is<bool>())      showFullMsgs = settings["showFullMsgs"];
         if (settings["showFormation"].is<bool>())     showFormation = settings["showFormation"];
@@ -1552,6 +1569,11 @@ void loadConfig(bool coldBoot = false, boardModes requestedMode = MODE_LOADCONFI
         if (settings["maxRailServices"].is<int>())    maxRailServices = settings["maxRailServices"];
         if (settings["showTubeLocation"].is<bool>())  showTubeCurrentLocation = settings["showTubeLocation"];
         if (settings["showServiceMsgs"].is<bool>())   showServiceMsgs = settings["showServiceMsgs"];
+        if (settings["optPass"].is<bool>())           usePassword = settings["optPass"];
+        if (usePassword) {
+          if (settings["loginName"].is<const char*>()) strlcpy(loginName, settings["loginName"], sizeof(loginName));
+          if (settings["loginPass"].is<const char*>()) strlcpy(loginPass, settings["loginPass"], sizeof(loginPass));
+        }
 
         if (settings["enableScheduler"].is<bool>())   enableScheduler = settings["enableScheduler"];
         if (settings["enableCarousel"].is<bool>())    enableCarousel = settings["enableCarousel"];
@@ -1908,9 +1930,85 @@ bool checkForFirmwareUpdate() {
 /*
  * Station Board functions - pulling updates and animating the Departures Board main display
  */
+// Draw the secondary service line
+void drawServiceLine(int line, int y, bool showVia = false) {
+  char clipDestination[MAXLOCATIONSIZE+5];
+  char ordinal[5];
+  char plat[9];
+  int destPos;
+
+  switch (line) {
+    case 0:
+      strcpy(ordinal,"1st ");
+      break;
+    case 1:
+      strcpy(ordinal,"2nd ");
+      break;
+    case 2:
+      strcpy(ordinal,"3rd ");
+      break;
+    default:
+      sprintf(ordinal,"%dth ",line+1);
+      break;
+  }
+
+  u8g2.setFont(NatRailSmall9);
+  blankArea(0,y,256,9);
+
+  if (line<station.numServices) {
+    if (hideOrdinals) {
+      destPos = u8g2.drawStr(0,y-1,station.service[line].sTime) + 6;
+    } else {
+      u8g2.drawStr(0,y-1,ordinal);
+      destPos = u8g2.drawStr(21,y-1,station.service[line].sTime) + 25;
+    }
+    char etd[16];
+    if (isDigit(station.service[line].etd[0])) sprintf(etd,"Exp %s",station.service[line].etd);
+    else strcpy(etd,station.service[line].etd);
+    int etdWidth = getStringWidth(etd) + (etd[strlen(etd)-1]=='1'?1:0);
+    u8g2.drawStr(SCREEN_WIDTH - etdWidth,y-1,etd);
+    int spaceAvailable = SCREEN_WIDTH - destPos - etdWidth - 6;
+
+    if (station.platformAvailable && !hidePlatform && station.service[line].platform[0] && station.service[line].serviceType == TRAIN) {
+      sprintf(plat,"Plat %.3s",station.service[line].platform);
+      int platWidth = getStringWidth(plat) + (plat[strlen(plat)-1]=='1'?1:0);
+      u8g2.drawStr(SCREEN_WIDTH - etdWidth - platWidth - 7,y-1,plat);
+      spaceAvailable-=(platWidth+7);
+    }
+    // work out if we need to clip the destination
+    if (showVia) strcpy(clipDestination,station.service[line].via);
+    else {
+      strcpy(clipDestination,station.service[line].destination);
+      if (station.service[line].serviceType == BUS) strcat(clipDestination," \x86"); // Add bus icon
+    }
+    if (getStringWidth(clipDestination) > spaceAvailable) {
+      while (getStringWidth(clipDestination) > spaceAvailable - 5) {
+        clipDestination[strlen(clipDestination)-1] = '\0';
+      }
+      // check if there's a trailing space left
+      if (clipDestination[strlen(clipDestination)-1] == ' ') clipDestination[strlen(clipDestination)-1] = '\0';
+      strcat(clipDestination,"...");
+    }
+    u8g2.drawStr(destPos,y-1,clipDestination);
+  } else {
+    if (weatherMsg[0] && line==station.numServices) {
+      // We're showing the weather
+      centreText(weatherMsg,y-1);
+    } else {
+      // We're showing the mandatory attribution
+      centreText(useRDMclient?rdgAttribution:nrAttributionn,y-1);
+    }
+  }
+}
 
 // Draw the primary service line
 void drawPrimaryService(bool showVia) {
+
+  if (!useTallFont) {
+    drawServiceLine(0,LINE1+2,showVia);
+    return;
+  }
+
   int destPos;
   char clipDestination[MAXLOCATIONSIZE+5];
   char etd[16];
@@ -1948,71 +2046,6 @@ void drawPrimaryService(bool showVia) {
   u8g2.drawStr(destPos,LINE1-1,clipDestination);
   // Set font back to standard
   u8g2.setFont(NatRailSmall9);
-}
-
-// Draw the secondary service line
-void drawServiceLine(int line, int y) {
-  char clipDestination[MAXLOCATIONSIZE+5];
-  char ordinal[5];
-  char plat[9];
-  int destPos;
-
-  switch (line) {
-    case 1:
-      strcpy(ordinal,"2nd ");
-      break;
-    case 2:
-      strcpy(ordinal,"3rd ");
-      break;
-    default:
-      sprintf(ordinal,"%dth ",line+1);
-      break;
-  }
-
-  u8g2.setFont(NatRailSmall9);
-  blankArea(0,y,256,9);
-
-  if (line<station.numServices) {
-    if (hideOrdinals) {
-      destPos = u8g2.drawStr(0,y-1,station.service[line].sTime) + 6;
-    } else {
-      u8g2.drawStr(0,y-1,ordinal);
-      destPos = u8g2.drawStr(21,y-1,station.service[line].sTime) + 25;
-    }
-    char etd[16];
-    if (isDigit(station.service[line].etd[0])) sprintf(etd,"Exp %s",station.service[line].etd);
-    else strcpy(etd,station.service[line].etd);
-    int etdWidth = getStringWidth(etd) + (etd[strlen(etd)-1]=='1'?1:0);
-    u8g2.drawStr(SCREEN_WIDTH - etdWidth,y-1,etd);
-    int spaceAvailable = SCREEN_WIDTH - destPos - etdWidth - 6;
-
-    if (station.platformAvailable && !hidePlatform && station.service[line].platform[0] && station.service[line].serviceType == TRAIN) {
-      sprintf(plat,"Plat %.3s",station.service[line].platform);
-      int platWidth = getStringWidth(plat) + (plat[strlen(plat)-1]=='1'?1:0);
-      u8g2.drawStr(SCREEN_WIDTH - etdWidth - platWidth - 7,y-1,plat);
-      spaceAvailable-=(platWidth+7);
-    }
-    // work out if we need to clip the destination
-    strcpy(clipDestination,station.service[line].destination);
-    if (station.service[line].serviceType == BUS) strcat(clipDestination," \x86"); // Add bus icon
-    if (getStringWidth(clipDestination) > spaceAvailable) {
-      while (getStringWidth(clipDestination) > spaceAvailable - 5) {
-        clipDestination[strlen(clipDestination)-1] = '\0';
-      }
-      // check if there's a trailing space left
-      if (clipDestination[strlen(clipDestination)-1] == ' ') clipDestination[strlen(clipDestination)-1] = '\0';
-      strcat(clipDestination,"...");
-    }
-    u8g2.drawStr(destPos,y-1,clipDestination);
-  } else {
-    if (weatherMsg[0] && line==station.numServices) {
-      // We're showing the weather
-      centreText(weatherMsg,y-1);
-    } else {
-      // We're showing the mandatory attribution
-      centreText(useRDMclient?rdgAttribution:nrAttributionn,y-1);
-    }
-  }
 }
 
 // Draw the initial Departures Board
@@ -2139,7 +2172,7 @@ void drawStationBoard() {
                 if (i < station.service[0].trainLength-1) line2[numMessages][p++] = '\xD2';
               }
             }
-            line2[numMessages][p++] = '\xD8';
+            line2[numMessages][p++] = '\xC6';
             line2[numMessages][p] = '\0';
             numMessages++;
           } else {
@@ -2534,59 +2567,66 @@ void handleStreamGzipFlashFile(String filename, const uint8_t *filedata, size_t 
 
 // Return storage information
 String getFSInfo() {
-  char info[70];
-
-  sprintf(info,"Total: %d bytes, Used: %d bytes\n",LittleFS.totalBytes(), LittleFS.usedBytes());
+  char info[80];
+  snprintf(info, sizeof(info), "Total: %u bytes, Used: %u bytes", (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes());
   return String(info);
 }
 
-// Send a basic directory listing to the browser
-void handleFileList(AsyncWebServerRequest *request) {
-  String path;
-  if (!request->hasParam("dir")) path="/"; else path = request->getParam("dir")->value();
-  File root = LittleFS.open(path);
+// Return JSON directory listing for the root directory
+void handleDirJson(AsyncWebServerRequest *request) {
+  if (!ensureAuthenticated(request)) return;
 
-  String output="<html><body style=\"font-family:Helvetica,Arial,sans-serif\"><h2>Departures Board File System</h2>";
+  File root = LittleFS.open("/");
   if (!root) {
-    output+="<p>Failed to open directory</p>";
-  } else if (!root.isDirectory()) {
-    output+="<p>Not a directory</p>";
-  } else {
-    output+="<table>";
-    File file = root.openNextFile();
-    while (file) {
-      output+="<tr><td>";
-      if (file.isDirectory()) {
-        output+="[DIR]</td><td><a href=\"/rmdir?f=" + String(file.path()) + "\" title=\"Delete\">X</a></td><td><a href=\"/dir?dir=" + String(file.path()) + "\">" + String(file.name()) + "</a></td></tr>";
-      } else {
-        output+=String(file.size()) + "</td><td><a href=\"/del?f="+ String(file.path()) + "\" title=\"Delete\">X</a></td><td><a href=\"/cat?f=" + String(file.path()) + "\">" + String(file.name()) + "</a></td></tr>";
-      }
-      file = root.openNextFile();
-    }
+    request->send(500, "application/json", "{\"error\":\"Failed to open directory\"}");
+    return;
   }
 
-  output += "</table><br>";
-  output += getFSInfo() + "<p><a href=\"/upload\">Upload</a> a file</p></body></html>";
-  request->send(200,contentTypeHtml,output);
+  JsonDocument doc;
+  doc["totalBytes"] = LittleFS.totalBytes();
+  doc["usedBytes"] = LittleFS.usedBytes();
+  JsonArray files = doc["files"].to<JsonArray>();
+
+  File file = root.openNextFile();
+  while (file) {
+    if (!file.isDirectory()) {
+      JsonObject item = files.add<JsonObject>();
+      String name = String(file.name());
+      if (name.startsWith("/")) name.remove(0, 1);
+      item["name"] = name;
+      item["path"] = String(file.path());
+      item["size"] = file.size();
+    }
+    file = root.openNextFile();
+  }
+
+  String json;
+  serializeJson(doc, json);
+  request->send(200, "application/json", json);
 }
 
-// Stream a file to the browser
-void handleCat(AsyncWebServerRequest *request) {
-  if (request->hasParam("f")) {
-    String filename = request->getParam("f")->value();
-    handleStreamFile(filename,request);
-  } else sendResponse(404,"Not found",request);
-}
+// Delete a file from LittleFS and return JSON status
+void handleDeleteJson(AsyncWebServerRequest *request) {
+  if (!ensureAuthenticated(request)) return;
 
-// Delete a file from the file system
-void handleDelete(AsyncWebServerRequest *request) {
-  if (request->hasParam("f")) {
-    String filename = request->getParam("f")->value();
-    if (LittleFS.remove(filename)) {
-      // Successfully removed go back to directory listing
-      request->redirect("/dir");
-    } else sendResponse(400,"Failed to delete file",request);
-  } else sendResponse(404,"Not found",request);
+  if (!request->hasParam("f")) {
+    request->send(400, "application/json", "{\"ok\":false,\"error\":\"Missing file parameter\"}");
+    return;
+  }
+
+  String filename = request->getParam("f")->value();
+  if (!filename.startsWith("/")) filename = "/" + filename;
+
+  if (!LittleFS.exists(filename)) {
+    request->send(404, "application/json", "{\"ok\":false,\"error\":\"File not found\"}");
+    return;
+  }
+
+  if (LittleFS.remove(filename)) {
+    request->send(200, "application/json", "{\"ok\":true}");
+  } else {
+    request->send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to delete file\"}");
+  }
 }
 
 // Format the file system
@@ -3968,168 +4008,331 @@ void setup(void) {
   u8g2.sendBuffer();                                              // Send to OLED panel
 
   // Configure the local webserver paths
-  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request){handleRoot(request);});
-  server.on("/erasewifi", HTTP_GET, [](AsyncWebServerRequest *request){handleEraseWiFi(request);});
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleRoot(request);
+  });
+  server.on("/erasewifi", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleEraseWiFi(request);
+  });
   server.on("/factoryreset", HTTP_GET, [](AsyncWebServerRequest *request){handleFactoryReset(request);});
-  server.on("/info", HTTP_GET, [](AsyncWebServerRequest *request){handleInfo(request);});
-  server.on("/formatffs", HTTP_GET, [](AsyncWebServerRequest *request){handleFormatFFS(request);});
-  server.on("/dir", HTTP_GET, [](AsyncWebServerRequest *request){handleFileList(request);});
-  server.onNotFound([](AsyncWebServerRequest *request){handleNotFound(request);});
-  server.on("/cat", HTTP_GET, [](AsyncWebServerRequest *request){handleCat(request);});
-  server.on("/del", HTTP_GET, [](AsyncWebServerRequest *request){handleDelete(request);});
+  server.on("/info", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleInfo(request);
+  });
+  server.on("/formatffs", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleFormatFFS(request);
+  });
+  server.on("/dir", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleStreamGzipFlashFile(request->url(), dirhtm, sizeof(dirhtm),request);
+  });
+  server.on("/ls", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleDirJson(request);
+  });
+  server.onNotFound([](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleNotFound(request);
+  });
+  server.on("/del", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleDeleteJson(request);
+  });
   server.on("/reboot", HTTP_GET, [](AsyncWebServerRequest *request){handleReboot(request);});
   server.on("/stationpicker", HTTP_GET, [](AsyncWebServerRequest *request){handleStationPicker(request);});
   server.on("/firmware", HTTP_GET, [](AsyncWebServerRequest *request){handleFirmwareInfo(request);});
   server.on("/brightness", HTTP_GET, [](AsyncWebServerRequest *request){handleBrightness(request);});
   server.on("/ota", HTTP_GET, [](AsyncWebServerRequest *request){handleOtaUpdate(request);});
   server.on("/control", HTTP_GET, [](AsyncWebServerRequest *request){handleControl(request);});
-  server.on("/success", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), successhtm, sizeof(successhtm),request);});
   server.on("/vol", HTTP_GET, [](AsyncWebServerRequest *request){handleVolume(request);});
-  server.on("/dftest", HTTP_GET, [](AsyncWebServerRequest *request){handleDftest(request);});
-  server.on("/screen.bmp", HTTP_GET, [](AsyncWebServerRequest *request) { streamScreenBMP(u8g2, request); });
+  server.on("/dftest", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleDftest(request);
+  });
+  server.on("/screen.bmp", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (!ensureAuthenticated(request)) return;
+    streamScreenBMP(u8g2, request);
+  });
   //
   // Save settings returned by the Web GUI
   //
-  server.on("/savesettings", HTTP_POST, [](AsyncWebServerRequest *request) {
-    if (request->_tempObject) {
-      String* body = (String*)(request->_tempObject);
-      saveFile("/config.json", body->c_str());
-
-      delete body; // Clean up memory
+  server.on("/savesettings", HTTP_POST, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) {
+      File *file = reinterpret_cast<File *>(request->_tempObject);
       request->_tempObject = nullptr;
-
-      if ((!railIsSet && !tubeIsSet && !busIsSet) || (!nrToken[0] && rdmDeparturesApiKey=="" && boardMode==MODE_RAIL) || request->hasParam("reboot")) {
-        // First time setup or base config change, we need a full reboot
-        sendResponse(200,"Configuration saved. The Departures Board will now restart.",request);
-        restartTimer.once(1, []() { ESP.restart(); });
-      } else {
-        sendResponse(200,"Configuration updated. The Departures Board will update shortly.",request);
-        softResetNeeded = true;
+      if (file) {
+        file->close();
+        delete file;
       }
+      return;
+    }
+
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    request->_tempObject = nullptr;
+
+    if (!file || !(*file)) {
+      if (file) {
+        file->close();
+        delete file;
+      }
+      sendResponse(500, "Upload failed", request);
+      return;
+    }
+
+    file->close();
+    delete file;
+
+    File checkFile = LittleFS.open("/config.tmp", FILE_READ);
+    JsonDocument doc;
+    DeserializationError err = checkFile ? deserializeJson(doc, checkFile) : DeserializationError::InvalidInput;
+    checkFile.close();
+
+    if (err) {
+      LittleFS.remove("/config.tmp");
+      sendResponse(400, "Invalid JSON format. No changes have been saved.", request);
+      return;
+    }
+
+    if (LittleFS.exists("/config.json") && !LittleFS.remove("/config.json")) {
+      LittleFS.remove("/config.tmp");
+      sendResponse(500, "Failed to replace existing configuration file", request);
+      return;
+    }
+
+    if (!LittleFS.rename("/config.tmp", "/config.json")) {
+      LittleFS.remove("/config.tmp");
+      sendResponse(500, "Upload failed (could not rename temporary file)", request);
+      return;
+    }
+
+    if ((!railIsSet && !tubeIsSet && !busIsSet) || (!nrToken[0] && rdmDeparturesApiKey=="" && boardMode==MODE_RAIL) || request->hasParam("reboot")) {
+      // First time setup or base config change, we need a full reboot
+      if (request->hasParam("refresh")) sendResponse(200,"Configuration saved. The Departures Board will now restart.\n\nPlease refresh this page for password changes to take effect.",request);
+      else sendResponse(200,"Configuration saved. The Departures Board will now restart.",request);
+      restartTimer.once(1, []() { ESP.restart(); });
     } else {
-      sendResponse(400,"Empty",request);
+      if (request->hasParam("refresh")) sendResponse(200,"Configuration updated. The Departures Board will update shortly.\n\nPlease refresh this page for password changes to take effect.",request);
+      else sendResponse(200,"Configuration updated. The Departures Board will update shortly.",request);
+      softResetNeeded = true;
     }
   }, NULL, [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+    if (!ensureAuthenticated(request)) return;
     if (!index) {
-      // First chunk: Create a String object in RAM
-      request->_tempObject = new String("");
+      size_t contentLength = request->header("Content-Length").toInt();
+      size_t available = (LittleFS.totalBytes() > LittleFS.usedBytes() + 1024)
+                          ? (LittleFS.totalBytes() - LittleFS.usedBytes() - 1024)
+                          : 0;
+      if (contentLength > available + 2048) return;
+
+      if (LittleFS.exists("/config.tmp")) LittleFS.remove("/config.tmp");
+
+      File *file = new File(LittleFS.open("/config.tmp", FILE_WRITE));
+      if (!*file) {
+        delete file;
+        return;
+      }
+      request->_tempObject = file;
     }
 
-    String* body = (String*)(request->_tempObject);
-    for (size_t i = 0; i < len; i++) {
-      body->concat((char)data[i]);
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    if (!file) return;
+
+    if (len && file->write(data, len) != len) {
+      file->close();
+      delete file;
+      request->_tempObject = nullptr;
+      LittleFS.remove("/config.tmp");
+      return;
     }
   });
 
   //
   // Save the API keys returned from the Web GUI
   //
-  server.on("/savekeys", HTTP_POST, [](AsyncWebServerRequest *request) {
-    if (request->_tempObject) {
-      String* body = (String*)(request->_tempObject);
-
-      JsonDocument doc;
-      bool result = true;
-      String msg = "The API keys have been saved successfully.";
-      DeserializationError error = deserializeJson(doc, body->c_str());
-      if (!error) {
-        if (!saveFile("/apikeys.json", body->c_str())) {
-          msg = "Failed to save the API keys to the file system (file system corrupt or full?)";
-          result = false;
-        } else {
-          JsonObject settings = doc.as<JsonObject>();
-          String nrToken = settings["nrToken"].as<String>();
-          String rdmDepToken = settings["rdmDepKey"].as<String>();
-          if (!nrToken.length() && !rdmDepToken.length()) msg+="\n\nNote: Only Tube and Bus Departures will be available without either Rail Data or National Rail keys.";
-        }
-      } else {
-        msg = "Invalid JSON format. No changes have been saved.";
-        result = false;
-      }
-
-      delete body; // Clean up memory
+  server.on("/savekeys", HTTP_POST, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) {
+      File *file = reinterpret_cast<File *>(request->_tempObject);
       request->_tempObject = nullptr;
-
-      if (result) {
-        // Load/Update the API Keys in memory
-        loadApiKeys();
-        // If all location codes are blank we're in the setup process. If not, the keys have been changed so just reboot.
-        if (!railIsSet && !tubeIsSet && !busIsSet) {
-          sendResponse(200,msg,request);
-          writeDefaultConfig();
-          showSetupCrsHelpScreen();
-        } else {
-          msg += "\n\nThe Departures Board will now restart.";
-          sendResponse(200,msg,request);
-          restartTimer.once(1, []() { ESP.restart(); });
-        }
-      } else {
-        sendResponse(400,msg,request);
+      if (file) {
+        file->close();
+        delete file;
       }
+      return;
+    }
+
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    request->_tempObject = nullptr;
+
+    if (!file || !(*file)) {
+      if (file) {
+        file->close();
+        delete file;
+      }
+      sendResponse(500, "Upload failed", request);
+      return;
+    }
+
+    file->close();
+    delete file;
+
+    File checkFile = LittleFS.open("/apikeys.tmp", FILE_READ);
+    JsonDocument doc;
+    DeserializationError err = checkFile ? deserializeJson(doc, checkFile) : DeserializationError::InvalidInput;
+    checkFile.close();
+
+    if (err) {
+      LittleFS.remove("/apikeys.tmp");
+      sendResponse(400, "Invalid JSON format. No changes have been saved.", request);
+      return;
+    }
+
+    if (LittleFS.exists("/apikeys.json") && !LittleFS.remove("/apikeys.json")) {
+      LittleFS.remove("/apikeys.tmp");
+      sendResponse(500, "Failed to replace existing API keys file", request);
+      return;
+    }
+
+    if (!LittleFS.rename("/apikeys.tmp", "/apikeys.json")) {
+      LittleFS.remove("/apikeys.tmp");
+      sendResponse(500, "Upload failed (could not rename temporary file)", request);
+      return;
+    }
+
+    // Load/Update the API Keys in memory
+    String msg = "The API keys have been saved successfully.";
+    loadApiKeys();
+    if (!nrToken[0] && !rdmDeparturesApiKey.length()) msg+="\n\nNote: Only Tube and Bus Departures will be available without either Rail Data or National Rail keys.";
+    // If all location codes are blank we're in the setup process. If not, the keys have been changed so just reboot.
+    if (!railIsSet && !tubeIsSet && !busIsSet) {
+      sendResponse(200,msg,request);
+      writeDefaultConfig();
+      showSetupCrsHelpScreen();
     } else {
-      sendResponse(400,"Empty",request);
+      msg += "\n\nThe Departures Board will now restart.";
+      sendResponse(200,msg,request);
+      restartTimer.once(1, []() { ESP.restart(); });
     }
   }, NULL, [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+    if (!ensureAuthenticated(request)) return;
     if (!index) {
-      // First chunk: Create a String object in RAM
-      request->_tempObject = new String("");
+      size_t contentLength = request->header("Content-Length").toInt();
+      size_t available = (LittleFS.totalBytes() > LittleFS.usedBytes() + 1024)
+                          ? (LittleFS.totalBytes() - LittleFS.usedBytes() - 1024)
+                          : 0;
+      if (contentLength > available + 2048) return;
+
+      if (LittleFS.exists("/apikeys.tmp")) LittleFS.remove("/apikeys.tmp");
+
+      File *file = new File(LittleFS.open("/apikeys.tmp", FILE_WRITE));
+      if (!*file) {
+        delete file;
+        return;
+      }
+      request->_tempObject = file;
     }
 
-    String* body = (String*)(request->_tempObject);
-    for (size_t i = 0; i < len; i++) {
-      body->concat((char)data[i]);
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    if (!file) return;
+
+    if (len && file->write(data, len) != len) {
+      file->close();
+      delete file;
+      request->_tempObject = nullptr;
+      LittleFS.remove("/apikeys.tmp");
+      return;
     }
   });
 
   //
   // Handle uploads to LittleFS
   //
-  server.on("/upload", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), uploadhtm, sizeof(uploadhtm),request);});
-  server.on("/upload", HTTP_POST, [](AsyncWebServerRequest *request) {
-    request->redirect("/success");
-  }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
-    if (!index) {
-      String path = "/" + filename;
-      if (LittleFS.exists(path)) LittleFS.remove(path);
-      size_t fileSize = request->header("Content-Length").toInt();
-      size_t availableSpace = LittleFS.totalBytes() - LittleFS.usedBytes() - 1024;
-
-      if (fileSize > availableSpace) {
-          sendResponse(507,"Insufficient storage space in File System",request);
-          request->client()->close();
-          return;
+  server.on("/upload", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) return;
+    handleStreamGzipFlashFile(request->url(), uploadhtm, sizeof(uploadhtm),request);
+  });
+  server.on("/upload", HTTP_POST, [](AsyncWebServerRequest *request){
+    if (!ensureAuthenticated(request)) {
+      File *file = reinterpret_cast<File *>(request->_tempObject);
+      request->_tempObject = nullptr;
+      if (file) {
+        file->close();
+        delete file;
       }
-      // First chunk: Create/Open the file and store the handle in _tempObject
-      // We use a pointer to a File object so we can keep it open between chunks
+      return;
+    }
+
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    request->_tempObject = nullptr;
+
+    if (!file || !(*file)) {
+      if (file) {
+        file->close();
+        delete file;
+      }
+      sendResponse(500, "Upload failed", request);
+      return;
+    }
+
+    file->close();
+    delete file;
+    sendResponse(200, "OK", request);
+  },
+  [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+    if (!ensureAuthenticated(request)) return;
+
+    String path = filename.startsWith("/") ? filename : ("/" + filename);
+
+    if (!index) {
+      if (!filename.length()) return;
+
+      size_t contentLength = request->header("Content-Length").toInt();
+      size_t available = (LittleFS.totalBytes() > LittleFS.usedBytes() + 1024)
+                          ? (LittleFS.totalBytes() - LittleFS.usedBytes() - 1024)
+                          : 0;
+      if (contentLength > available + 2048) return;
+
+      if (LittleFS.exists(path)) LittleFS.remove(path);
+
       File *file = new File(LittleFS.open(path, FILE_WRITE));
       if (!*file) {
-        sendResponse(500,"File System Error",request);
-        request->client()->close();
+        delete file;
         return;
       }
       request->_tempObject = file;
     }
 
-    // If we have a valid file handle, write the current chunk
-    if (len && request->_tempObject) {
-      File *file = reinterpret_cast<File *>(request->_tempObject);
-      file->write(data, len);
-    }
+    File *file = reinterpret_cast<File *>(request->_tempObject);
+    if (!file) return;
 
-    if (final && request->_tempObject) {
-      // Last chunk: Close the file and clean up the pointer
-      File *file = reinterpret_cast<File *>(request->_tempObject);
+    if (len && file->write(data, len) != len) {
       file->close();
       delete file;
       request->_tempObject = nullptr;
+      LittleFS.remove(path);
+      return;
     }
   });
 
   //
   // Handle manual firmware updates at /update
   //
-  server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request){handleStreamGzipFlashFile(request->url(), updatehtm, sizeof(updatehtm),request);});
+  server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (!usePassword) {
+      sendResponse(403,"Manual updates are not allowed without authentication enabled",request);
+      return;
+    }
+    if (!ensureAuthenticated(request)) return;
+    handleStreamGzipFlashFile(request->url(), updatehtm, sizeof(updatehtm),request);
+  });
   server.on("/update", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!usePassword) {
+      sendResponse(500,"Updates not allowed without authentication enabled",request);
+      return;
+    }
+    if (!ensureAuthenticated(request)) return;
     // Check if the Update library encountered any errors.
     bool shouldReboot = !Update.hasError();
 
@@ -4141,25 +4344,30 @@ void setup(void) {
     // If successful, restart the ESP32 to boot into the new firmware
     if (shouldReboot) restartTimer.once(0.5, []() { ESP.restart(); });
   }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+    if (!usePassword || !ensureAuthenticated(request)) {
+      if (final) sendResponse(500,"Updates not allowed without authentication enabled",request);
+      return;
+    }
+
     if (!index) {
       // First chunk: Initialize the OTA Update
       // UPDATE_SIZE_UNKNOWN tells the library to just accept chunks until 'final' is true
       if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
-        sendResponse(500,"Update begin failed",request);
+        log_e("Firmware flash update begin failed");
       }
     }
 
     // Write chunk data to the flash memory
     if (!Update.hasError() && len) {
       if (Update.write(data, len) != len) {
-        sendResponse(500,"Update write failed",request);
+        log_e("Firmware flash update write chunk failed");
       }
     }
 
     // Final chunk: Close the OTA process
     if (final) {
       if (!Update.end(true)) {
-        sendResponse(500,"Update end failed",request);
+        log_e("Firmware flash update end failed");
       }
     }
   });
